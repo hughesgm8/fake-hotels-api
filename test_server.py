@@ -14,12 +14,12 @@ import server
 class HotelsApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         server.Handler.log_message = lambda *a: None
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
-        cls.check_in = date.today() + timedelta(days=60)
-        cls.check_out = cls.check_in + timedelta(days=4)
+        cls.ci = date.today() + timedelta(days=60)
+        cls.co = cls.ci + timedelta(days=3)
 
     @classmethod
     def tearDownClass(cls):
@@ -32,45 +32,59 @@ class HotelsApiTest(unittest.TestCase):
         except HTTPError as e:
             return e.code, json.loads(e.read())
 
-    def search(self, extra=""):
-        return self.get(f"/v1/hotels/search?city=barcelona&check_in={self.check_in}&check_out={self.check_out}{extra}")
+    def search(self, extra="", city="city=Barcelona"):
+        return self.get(f"/v1/hotels/search?{city}&check_in_date={self.ci}&check_out_date={self.co}{extra}")
 
-    def test_search_is_valid(self):
-        status, body = self.search("&rooms=3&near=camp+nou")
+    def test_search_is_consistent(self):
+        status, body = self.search("&rooms=2&adults=4&near=camp+nou&limit=100")
         self.assertEqual(status, 200)
-        self.assertEqual(body["near"]["name"], "Camp Nou")
-        self.assertTrue(body["near"]["matched"])
-        dists = [h["distance_km"] for h in body["hotels"]]
+        self.assertEqual(body["meta"]["near"]["name"], "Camp Nou")
+        self.assertEqual(body["meta"]["city"]["country_code"], "ES")
+        dists = [h["distance_km"] for h in body["data"]]
         self.assertEqual(dists, sorted(dists))
-        for h in body["hotels"]:
-            self.assertEqual(h["total_price"], h["price_per_night"] * 4 * 3)
-            self.assertEqual(h["available"], h["unavailable_night"] is None)
+        self.assertEqual(body["meta"]["total"] + body["meta"]["unavailable_for_these_dates"],
+                         len(server.city_hotels(body["meta"]["city"]["id"])))
 
-    def test_unavailable_night_is_reported(self):
-        # Across a long stay and many rooms some hotel will be short on some night.
-        out = self.check_in + timedelta(days=server.MAX_NIGHTS)
-        _, body = self.get(f"/v1/hotels/search?city=london&check_in={self.check_in}&check_out={out}&rooms=9")
-        short = [h for h in body["hotels"] if not h["available"]]
-        self.assertTrue(short)
-        self.assertLess(short[0]["unavailable_night"]["rooms_free"], 9)
+    def test_rates_add_up(self):
+        _, body = self.search("&rooms=2&adults=4")
+        hotel = body["data"][0]
+        status, rates = self.get(f"/v1/hotels/{hotel['id']}/rates?check_in_date={self.ci}&check_out_date={self.co}&rooms=2&adults=4")
+        self.assertEqual(status, 200)
+        all_rates = [r for room in rates["data"]["room_types"] for r in room["rates"]]
+        self.assertIn(hotel["cheapest_rate"]["rate_id"], [r["id"] for r in all_rates])
+        for r in all_rates:
+            self.assertEqual(len(r["nightly_prices"]), 3)
+            self.assertAlmostEqual(sum(float(n["amount"]) for n in r["nightly_prices"]), float(r["total_amount"]), places=1)
+            self.assertAlmostEqual(float(r["base_amount"]) + float(r["tax_amount"]), float(r["total_amount"]), places=2)
+        for room in rates["data"]["room_types"]:
+            self.assertEqual(room["available"], room["unavailable_reason"] is None)
+
+    def test_full_hotel_says_why(self):
+        # Nine rooms on a long stay: some room type in some hotel is short on some night.
+        long_out = self.ci + timedelta(days=server.MAX_NIGHTS)
+        reasons = []
+        for h in server.city_hotels("2643743")[:15]:
+            _, body = self.get(f"/v1/hotels/{h['id']}/rates?check_in_date={self.ci}&check_out_date={long_out}&rooms=9&adults=9")
+            reasons += [r["unavailable_reason"] for r in body["data"]["room_types"] if r["unavailable_reason"]]
+        self.assertTrue(any("free on" in r or "Sold out" in r for r in reasons))
 
     def test_deterministic(self):
-        self.assertEqual(self.search("&near=Sagrada"), self.search("&near=Sagrada"))
+        self.assertEqual(self.search("&near=41.39,2.16"), self.search("&near=41.39,2.16"))
 
-    def test_hotel_by_id(self):
-        _, body = self.search()
-        first = body["hotels"][0]
-        status, hotel = self.get(f"/v1/hotels/{first['id']}")
+    def test_cities_worldwide(self):
+        status, body = self.get("/v1/cities?q=sao+paulo")
         self.assertEqual(status, 200)
-        self.assertEqual(hotel["name"], first["name"])
-        self.assertEqual(self.get("/v1/hotels/barcelona-99")[0], 404)
+        self.assertEqual(body["data"][0]["country_code"], "BR")
+        self.assertTrue(body["data"][0]["airports"])
+        self.assertEqual(self.search(city="city=Paris&country_code=US")[1]["meta"]["city"]["country_code"], "US")
 
     def test_bad_input(self):
-        status, body = self.get(f"/v1/hotels/search?city=barcelona&check_in={self.check_out}&check_out={self.check_in}")
+        status, body = self.get(f"/v1/hotels/search?city=Barcelona&check_in_date={self.co}&check_out_date={self.ci}")
         self.assertEqual(status, 400)
-        self.assertIn("after", body["error"]["message"])
+        self.assertEqual(body["errors"][0]["source"]["parameter"], "check_out_date")
+        self.assertEqual(self.search(city="city=Narnia")[0], 404)
         self.assertEqual(self.search("&rooms=10")[0], 400)
-        self.assertEqual(self.get(f"/v1/hotels/search?city=atlantis&check_in={self.check_in}&check_out={self.check_out}")[0], 404)
+        self.assertEqual(self.get("/v1/hotels/htl_3128760_999")[0], 404)
 
 
 if __name__ == "__main__":

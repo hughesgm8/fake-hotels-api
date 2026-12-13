@@ -1,308 +1,639 @@
-"""Fake Hotels API: a small, self-contained hotel search service.
+"""Fake Hotels API: a hotel search service that runs on your own machine.
 
 Standard library only. Run with `python3 server.py [port]` (default 8102).
-Hotels are generated from a seed made of the city, and availability from a
-seed made of the city, hotel and night, so the same query always returns the
-same results. Nothing is written to disk and no network calls are made; the
-server listens on 127.0.0.1 only.
+
+The cities are real (every city of 15,000 people or more, from GeoNames), with
+their real centres and time zones; twelve of them also have real venues and
+landmarks to search near. The hotels, rooms, prices and availability are
+generated: seeded by city, hotel and night, so the same query always returns
+the same results, and overlapping stays agree. The server reads data/*.csv,
+writes nothing to disk, makes no network calls and listens on 127.0.0.1 only.
 """
 
+import csv
 import hashlib
 import json
 import math
 import random
 import re
 import sys
-from datetime import date, timedelta
+import unicodedata
+from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlparse
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
 DEFAULT_PORT = 8102
 CURRENCY = "GBP"
 MAX_ROOMS = 9
+MAX_GUESTS = 18
 MAX_NIGHTS = 30
-MAX_DAYS_AHEAD = 365
+MAX_DAYS_AHEAD = 330
+DATA = Path(__file__).resolve().parent / "data"
 
-# key: (name, country, nearest airport, time zone, centre (lat, lon), typical 3-star price per night in GBP,
-#       [(place, lat, lon), ...])
-CITIES = {
-    "london": ("London", "United Kingdom", "LHR", "Europe/London", (51.5074, -0.1278), 150, [
-        ("ExCeL London", 51.5085, 0.0295), ("The O2", 51.5030, 0.0032),
-        ("Wembley Stadium", 51.5560, -0.2796), ("British Museum", 51.5194, -0.1270),
-        ("Tower of London", 51.5081, -0.0759), ("Olympia London", 51.4960, -0.2100),
-        ("University College London", 51.5246, -0.1340)]),
-    "paris": ("Paris", "France", "CDG", "Europe/Paris", (48.8566, 2.3522), 140, [
-        ("Eiffel Tower", 48.8584, 2.2945), ("Louvre Museum", 48.8606, 2.3376),
-        ("Stade de France", 48.9245, 2.3602), ("Paris Expo Porte de Versailles", 48.8323, 2.2875),
-        ("Accor Arena", 48.8386, 2.3786), ("Sorbonne University", 48.8487, 2.3431)]),
-    "barcelona": ("Barcelona", "Spain", "BCN", "Europe/Madrid", (41.3874, 2.1686), 110, [
-        ("Sagrada Família", 41.4036, 2.1744), ("Fira Barcelona Gran Via", 41.3549, 2.1270),
-        ("Camp Nou", 41.3809, 2.1228), ("Park Güell", 41.4145, 2.1527),
-        ("CCIB Convention Centre", 41.4104, 2.2210), ("La Rambla", 41.3809, 2.1735)]),
-    "amsterdam": ("Amsterdam", "Netherlands", "AMS", "Europe/Amsterdam", (52.3676, 4.9041), 150, [
-        ("RAI Amsterdam", 52.3404, 4.8891), ("Rijksmuseum", 52.3600, 4.8852),
-        ("Johan Cruijff ArenA", 52.3144, 4.9419), ("Anne Frank House", 52.3752, 4.8840),
-        ("Ziggo Dome", 52.3134, 4.9375), ("Dam Square", 52.3731, 4.8926)]),
-    "berlin": ("Berlin", "Germany", "BER", "Europe/Berlin", (52.5200, 13.4050), 100, [
-        ("Brandenburg Gate", 52.5163, 13.3777), ("Messe Berlin", 52.5065, 13.2797),
-        ("Olympiastadion", 52.5147, 13.2395), ("Museum Island", 52.5169, 13.4019),
-        ("Uber Arena", 52.5053, 13.4430), ("Humboldt University", 52.5180, 13.3934)]),
-    "rome": ("Rome", "Italy", "FCO", "Europe/Rome", (41.9028, 12.4964), 115, [
-        ("Colosseum", 41.8902, 12.4922), ("Vatican Museums", 41.9065, 12.4536),
-        ("Stadio Olimpico", 41.9341, 12.4547), ("Trevi Fountain", 41.9009, 12.4833),
-        ("Pantheon", 41.8986, 12.4769), ("Fiera di Roma", 41.8043, 12.3638)]),
-    "lisbon": ("Lisbon", "Portugal", "LIS", "Europe/Lisbon", (38.7223, -9.1393), 95, [
-        ("Belém Tower", 38.6916, -9.2160), ("FIL Parque das Nações", 38.7680, -9.0940),
-        ("MEO Arena", 38.7685, -9.0940), ("Estádio da Luz", 38.7527, -9.1847),
-        ("Praça do Comércio", 38.7075, -9.1364), ("São Jorge Castle", 38.7139, -9.1335)]),
-    "new-york": ("New York", "United States", "JFK", "America/New_York", (40.7549, -73.9840), 210, [
-        ("Times Square", 40.7580, -73.9855), ("Javits Center", 40.7577, -74.0022),
-        ("Madison Square Garden", 40.7505, -73.9934), ("Central Park", 40.7829, -73.9654),
-        ("Barclays Center", 40.6826, -73.9754), ("Metropolitan Museum of Art", 40.7794, -73.9632)]),
-    "dubai": ("Dubai", "United Arab Emirates", "DXB", "Asia/Dubai", (25.1972, 55.2744), 120, [
-        ("Burj Khalifa", 25.1972, 55.2744), ("Dubai World Trade Centre", 25.2245, 55.2865),
-        ("The Dubai Mall", 25.1985, 55.2796), ("Expo City Dubai", 24.9622, 55.1495),
-        ("Coca-Cola Arena", 25.2048, 55.2620), ("Atlantis, The Palm", 25.1304, 55.1171)]),
-    "tokyo": ("Tokyo", "Japan", "HND", "Asia/Tokyo", (35.6812, 139.7671), 120, [
-        ("Tokyo Big Sight", 35.6298, 139.7943), ("Shibuya Crossing", 35.6595, 139.7005),
-        ("Tokyo Dome", 35.7056, 139.7519), ("Senso-ji Temple", 35.7148, 139.7967),
-        ("Tokyo Tower", 35.6586, 139.7454), ("Japan National Stadium", 35.6778, 139.7145)]),
-    "singapore": ("Singapore", "Singapore", "SIN", "Asia/Singapore", (1.2903, 103.8520), 160, [
-        ("Marina Bay Sands", 1.2834, 103.8607), ("Gardens by the Bay", 1.2816, 103.8636),
-        ("Singapore EXPO", 1.3352, 103.9619), ("National Stadium", 1.3040, 103.8746),
-        ("Suntec Convention Centre", 1.2937, 103.8574), ("National University of Singapore", 1.2966, 103.7764)]),
-    "edinburgh": ("Edinburgh", "United Kingdom", "EDI", "Europe/London", (55.9533, -3.1883), 120, [
-        ("Edinburgh Castle", 55.9486, -3.1999), ("EICC", 55.9461, -3.2093),
-        ("Murrayfield Stadium", 55.9422, -3.2409), ("Palace of Holyroodhouse", 55.9527, -3.1722),
-        ("University of Edinburgh", 55.9445, -3.1892), ("Royal Highland Centre", 55.9416, -3.3729)]),
+
+def _fold(text):
+    """Lower case without accents, so 'sao paulo' finds 'São Paulo'."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
+# ----- cities and countries -----
+
+COUNTRIES = {r["code"]: r for r in csv.DictReader(open(DATA / "countries.csv", encoding="utf-8"))}
+
+
+def _load_cities():
+    out = {}
+    for r in csv.DictReader(open(DATA / "cities.csv", encoding="utf-8")):
+        r["latitude"], r["longitude"], r["population"] = float(r["latitude"]), float(r["longitude"]), int(r["population"] or 0)
+        r["_name"], r["_ascii"] = _fold(r["name"]), _fold(r["ascii_name"])
+        out[r["id"]] = r
+    return out
+
+
+CITIES = _load_cities()
+
+# Real venues and landmarks for twelve cities: (GeoNames id, typical 3-star price per night in GBP, places).
+VENUES = {
+    "2643743": (150, [("ExCeL London", 51.5085, 0.0295), ("The O2", 51.5030, 0.0032),
+                      ("Wembley Stadium", 51.5560, -0.2796), ("British Museum", 51.5194, -0.1270),
+                      ("Tower of London", 51.5081, -0.0759), ("Olympia London", 51.4960, -0.2100),
+                      ("University College London", 51.5246, -0.1340)]),
+    "2988507": (140, [("Eiffel Tower", 48.8584, 2.2945), ("Louvre Museum", 48.8606, 2.3376),
+                      ("Stade de France", 48.9245, 2.3602), ("Paris Expo Porte de Versailles", 48.8323, 2.2875),
+                      ("Accor Arena", 48.8386, 2.3786), ("Sorbonne University", 48.8487, 2.3431)]),
+    "3128760": (110, [("Sagrada Família", 41.4036, 2.1744), ("Fira Barcelona Gran Via", 41.3549, 2.1270),
+                      ("Camp Nou", 41.3809, 2.1228), ("Park Güell", 41.4145, 2.1527),
+                      ("CCIB Convention Centre", 41.4104, 2.2210), ("La Rambla", 41.3809, 2.1735)]),
+    "2759794": (150, [("RAI Amsterdam", 52.3404, 4.8891), ("Rijksmuseum", 52.3600, 4.8852),
+                      ("Johan Cruijff ArenA", 52.3144, 4.9419), ("Anne Frank House", 52.3752, 4.8840),
+                      ("Ziggo Dome", 52.3134, 4.9375), ("Dam Square", 52.3731, 4.8926)]),
+    "2950159": (100, [("Brandenburg Gate", 52.5163, 13.3777), ("Messe Berlin", 52.5065, 13.2797),
+                      ("Olympiastadion", 52.5147, 13.2395), ("Museum Island", 52.5169, 13.4019),
+                      ("Uber Arena", 52.5053, 13.4430), ("Humboldt University", 52.5180, 13.3934)]),
+    "3169070": (115, [("Colosseum", 41.8902, 12.4922), ("Vatican Museums", 41.9065, 12.4536),
+                      ("Stadio Olimpico", 41.9341, 12.4547), ("Trevi Fountain", 41.9009, 12.4833),
+                      ("Pantheon", 41.8986, 12.4769), ("Fiera di Roma", 41.8043, 12.3638)]),
+    "2267057": (95, [("Belém Tower", 38.6916, -9.2160), ("FIL Parque das Nações", 38.7680, -9.0940),
+                     ("MEO Arena", 38.7685, -9.0940), ("Estádio da Luz", 38.7527, -9.1847),
+                     ("Praça do Comércio", 38.7075, -9.1364), ("São Jorge Castle", 38.7139, -9.1335)]),
+    "5128581": (210, [("Times Square", 40.7580, -73.9855), ("Javits Center", 40.7577, -74.0022),
+                      ("Madison Square Garden", 40.7505, -73.9934), ("Central Park", 40.7829, -73.9654),
+                      ("Barclays Center", 40.6826, -73.9754), ("Metropolitan Museum of Art", 40.7794, -73.9632)]),
+    "292223": (120, [("Burj Khalifa", 25.1972, 55.2744), ("Dubai World Trade Centre", 25.2245, 55.2865),
+                     ("The Dubai Mall", 25.1985, 55.2796), ("Expo City Dubai", 24.9622, 55.1495),
+                     ("Coca-Cola Arena", 25.2048, 55.2620), ("Atlantis, The Palm", 25.1304, 55.1171)]),
+    "1850147": (120, [("Tokyo Big Sight", 35.6298, 139.7943), ("Shibuya Crossing", 35.6595, 139.7005),
+                      ("Tokyo Dome", 35.7056, 139.7519), ("Senso-ji Temple", 35.7148, 139.7967),
+                      ("Tokyo Tower", 35.6586, 139.7454), ("Japan National Stadium", 35.6778, 139.7145)]),
+    "1880252": (160, [("Marina Bay Sands", 1.2834, 103.8607), ("Gardens by the Bay", 1.2816, 103.8636),
+                      ("Singapore EXPO", 1.3352, 103.9619), ("National Stadium", 1.3040, 103.8746),
+                      ("Suntec Convention Centre", 1.2937, 103.8574), ("National University of Singapore", 1.2966, 103.7764)]),
+    "2650225": (120, [("Edinburgh Castle", 55.9486, -3.1999), ("EICC", 55.9461, -3.2093),
+                      ("Murrayfield Stadium", 55.9422, -3.2409), ("Palace of Holyroodhouse", 55.9527, -3.1722),
+                      ("University of Edinburgh", 55.9445, -3.1892), ("Royal Highland Centre", 55.9416, -3.3729)]),
 }
 
-NAMES = ["The Linden", "Harbourview", "Northgate", "Meridian House", "The Alder", "Brightwater",
-         "Old Mill", "The Larch", "Kingsway", "Wren & Oak", "Stonebridge", "The Foundry",
-         "Copperleaf", "Halcyon", "The Mariner", "Juniper", "Ashcombe", "Lantern House",
-         "The Weaver", "Beacon", "Silverbirch", "The Cloister", "Parkside", "Gallery",
-         "Rosemount", "The Quayside", "Fernhill", "The Arcade", "Highfield", "Elm Court",
-         "The Cartographer", "Bramble", "Lighthouse", "The Atelier", "Hawthorn", "Marlowe"]
-KINDS = ["Hotel", "Suites", "Inn", "Residences", "Hotel & Spa", "Apartments", "Rooms"]
-STAR_PRICE = {2: 0.62, 3: 1.0, 4: 1.55, 5: 2.5}
-SOLD_OUT_CHANCE = 0.03   # chance a hotel has no rooms at all on a given night
-TIGHT_CHANCE = 0.05      # chance it has only 1 to 3 rooms left that night
-MAX_ROOMS_FREE = 20      # otherwise 6 to 20 rooms free
-
-DOCS = f"""Fake Hotels API (v1). JSON in and out. Prices in {CURRENCY}.
-Dates are ISO 8601 (YYYY-MM-DD). Distances in kilometres.
-
-GET /v1/cities
-    Cities this API covers, each with its key, centre and known places (venues and landmarks).
-
-GET /v1/hotels/search?city=barcelona&check_in=YYYY-MM-DD&check_out=YYYY-MM-DD&rooms=2&near=Camp+Nou
-    Hotels in the city for the stay, nearest first. city is a key or name from /v1/cities.
-    check_out must be after check_in (1 to {MAX_NIGHTS} nights); dates from today up to {MAX_DAYS_AHEAD} days ahead.
-    rooms is 1 to {MAX_ROOMS} (default 1). near (optional) is a known place in the city; distances are
-    measured from it, or from the city centre when it is left out or not recognised (see "near.matched").
-    A hotel is available only if it has the rooms on every night; otherwise "unavailable_night" gives
-    the first night that fails and how many rooms were free.
-
-GET /v1/hotels/ID
-    One hotel by the id a search returned.
-
-Errors: {{"error": {{"status": 400, "message": "..."}}}} with HTTP status 400 or 404.
-The same query always returns the same hotels.
-"""
+# Typical 3-star price per night in a mid-sized city, GBP. Rough estimates; continent default otherwise.
+PRICE_LEVEL = {
+    "GB": 105, "IE": 120, "FR": 95, "ES": 85, "PT": 75, "IT": 95, "DE": 85, "NL": 115, "BE": 95, "LU": 120,
+    "CH": 160, "AT": 95, "DK": 125, "SE": 105, "NO": 125, "FI": 100, "IS": 160, "PL": 60, "CZ": 65, "SK": 60,
+    "HU": 60, "SI": 80, "HR": 85, "GR": 85, "CY": 85, "MT": 90, "RO": 50, "BG": 45, "RS": 50, "TR": 60,
+    "EE": 70, "LV": 60, "LT": 60, "AL": 45, "ME": 60, "BA": 45, "MK": 40, "UA": 45, "RU": 55, "GE": 45,
+    "US": 140, "CA": 120, "MX": 70, "CR": 85, "PA": 80, "CU": 60, "DO": 75, "JM": 110, "BS": 190, "PR": 140,
+    "BR": 60, "AR": 55, "CL": 70, "PE": 55, "CO": 50, "EC": 50, "UY": 75, "BO": 40,
+    "AE": 110, "QA": 110, "SA": 100, "OM": 85, "IL": 160, "JO": 75, "EG": 45, "MA": 55, "TN": 45,
+    "ZA": 65, "KE": 70, "TZ": 75, "NG": 70, "GH": 70, "ET": 55, "MU": 110, "SC": 180,
+    "IN": 45, "LK": 45, "NP": 30, "MV": 220, "TH": 45, "VN": 35, "KH": 35, "LA": 30, "MY": 45, "SG": 160,
+    "ID": 40, "PH": 50, "CN": 55, "HK": 125, "TW": 75, "KR": 80, "JP": 95, "MN": 45,
+    "AU": 120, "NZ": 110, "FJ": 110,
+}
+CONTINENT_LEVEL = {"EU": 75, "NA": 110, "SA": 50, "AS": 50, "AF": 50, "OC": 100, "AN": 150}
+VAT = {"GB": 0.20, "FR": 0.10, "ES": 0.10, "IT": 0.10, "DE": 0.07, "NL": 0.09, "PT": 0.06, "IE": 0.135,
+       "US": 0.14, "JP": 0.10, "AE": 0.10, "SG": 0.09, "CH": 0.038, "AU": 0.10}
+CITY_TAX = {"FR": 2.5, "IT": 4.0, "ES": 3.0, "PT": 2.0, "NL": 6.0, "DE": 4.0, "AT": 2.5, "BE": 4.0,
+            "GR": 3.0, "HR": 1.5, "CZ": 1.5, "HU": 3.0, "CH": 3.0, "JP": 1.5}   # per guest per night, GBP
 
 
-class ApiError(Exception):
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status, self.message = status, message
+def city_json(c, brief=False):
+    country = COUNTRIES.get(c["country_code"], {})
+    out = {"id": c["id"], "name": c["name"], "country_code": c["country_code"],
+           "country_name": country.get("name"), "latitude": c["latitude"], "longitude": c["longitude"],
+           "time_zone": c["time_zone"]}
+    if brief:
+        return out
+    out["population"] = c["population"]
+    out["airports"] = [{"iata_code": a.split(":")[0], "distance_km": int(a.split(":")[1])}
+                       for a in c["airports"].split()]
+    out["places"] = [{"name": n, "latitude": la, "longitude": lo} for n, la, lo in VENUES.get(c["id"], (0, []))[1]]
+    out["hotel_count"] = len(city_hotels(c["id"]))
+    return out
 
 
-def _rng(*parts) -> random.Random:
-    seed = hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()
-    return random.Random(int(seed[:16], 16))
+def find_cities(q, country=""):
+    """Cities matching q, best first: exact name, then names starting with q, then containing it;
+    larger cities first within each."""
+    q = _fold(q)
+    out = []
+    for c in CITIES.values():
+        if country and c["country_code"] != country:
+            continue
+        names = (c["_name"], c["_ascii"])
+        if q in names:
+            rank = 0
+        elif any(n.startswith(q) for n in names):
+            rank = 1
+        elif any(q in n for n in names):
+            rank = 2
+        else:
+            continue
+        out.append((rank, -c["population"], c["id"]))
+    return [CITIES[i] for _, _, i in sorted(out)]
 
 
-def _km(lat1, lon1, lat2, lon2) -> float:
-    """Great-circle distance."""
-    la1, lo1, la2, lo2 = map(math.radians, (lat1, lon1, lat2, lon2))
+# ----- geometry -----
+
+def km(la1, lo1, la2, lo2):
+    la1, lo1, la2, lo2 = map(math.radians, (la1, lo1, la2, lo2))
     h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
     return 2 * 6371.0 * math.asin(math.sqrt(h))
 
 
-def _destination(lat, lon, km, bearing_deg):
-    """The point `km` away from (lat, lon) on the given bearing."""
-    d, b = km / 6371.0, math.radians(bearing_deg)
+def _destination(lat, lon, dist_km, bearing_deg):
+    d, b = dist_km / 6371.0, math.radians(bearing_deg)
     la1, lo1 = math.radians(lat), math.radians(lon)
     la2 = math.asin(math.sin(la1) * math.cos(d) + math.cos(la1) * math.sin(d) * math.cos(b))
     lo2 = lo1 + math.atan2(math.sin(b) * math.sin(d) * math.cos(la1), math.cos(d) - math.sin(la1) * math.sin(la2))
-    return math.degrees(la2), math.degrees(lo2)
+    return math.degrees(la2), (math.degrees(lo2) + 540) % 360 - 180
 
 
-def _city_json(key):
-    name, country, airport, tz, (lat, lon), _, places = CITIES[key]
-    return {"key": key, "name": name, "country": country, "airport": airport, "time_zone": tz,
-            "centre": {"latitude": lat, "longitude": lon},
-            "places": [{"name": n, "latitude": la, "longitude": lo} for n, la, lo in places]}
+def _rng(*parts):
+    seed = hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()
+    return random.Random(int(seed[:16], 16))
 
 
-def city_hotels(key):
-    """The city's hotels: most around the centre, two near each known place.
-    Seeded by city, so the same hotels appear whatever place is chosen."""
-    name, country, _, _, centre, base, places = CITIES[key]
-    rng = _rng("hotels", key)
-    anchors = [(centre, 14, 4.5)] + [((la, lo), 2, 1.2) for _, la, lo in places]
-    names = [f"{n} {rng.choice(KINDS)}" for n in rng.sample(NAMES, k=len(NAMES))]  # each name used once
+# ----- hotels (fictional) -----
+
+NAMES = ["The Linden", "Harbourview", "Northgate", "The Alder", "Old Mill", "The Larch", "Kingsway", "Wren & Oak",
+         "Stonebridge", "The Foundry", "Copperleaf", "Halcyon", "The Mariner", "Juniper", "Ashcombe", "Lantern House",
+         "The Weaver", "Beacon", "Silverbirch", "The Cloister", "Parkside", "Gallery", "Rosemount", "The Quayside",
+         "Fernhill", "The Arcade", "Highfield", "Elm Court", "The Cartographer", "Bramble", "Lighthouse", "The Atelier",
+         "Hawthorn", "Marlowe", "The Orchard", "Saltmarsh", "The Granary", "Clockhouse", "Ironworks", "The Tannery",
+         "Cedar", "Willow Lane", "Garnet", "Riverside", "Hillcrest", "Larkhill", "Meadowbank", "Seabreeze",
+         "Corner House", "Bellhouse", "Waterline", "The Mapmaker", "Printworks", "The Kiln", "Signal House",
+         "Observatory", "Amber", "Slate", "Harbour Lights", "The Lamplighter", "Postmaster", "Ferry House",
+         "Ropewalk", "The Chandler", "Bookbinder", "Glasshouse", "The Apothecary", "Mill Race", "Fountain Court",
+         "Old Customs House", "Terrace", "The Belvedere", "Sandstone"]
+WARM_NAMES = ["Palm Court", "Cypress", "Olive Grove", "Lemon Tree", "Coral Reef", "Monsoon", "Jasmine",
+              "Lotus Garden", "Bamboo", "Saffron", "Tamarind", "Bougainvillea"]   # only within 35 degrees of the equator
+KINDS = ["Hotel", "Suites", "Inn", "Residences", "Hotel & Spa", "Apartments", "Rooms", "House"]
+CHAINS = [   # fictional chains: (chain, brand, stars)
+    ("Larkspur Hotels", "Larkspur", 4), ("Larkspur Hotels", "Larkspur Express", 3),
+    ("Caravel Hotels & Resorts", "Caravel", 5), ("Caravel Hotels & Resorts", "Caravel Grand", 5),
+    ("Halden Group", "Halden", 4), ("Halden Group", "Halden Select", 3),
+    ("Tessellate", "Tessellate Suites", 4), ("Nomad Lane", "Nomad Lane", 2), ("Nomad Lane", "Nomad Lane Plus", 3),
+    ("Brightwater Collection", "Brightwater", 4)]
+STAR_PRICE = {2: 0.62, 3: 1.0, 4: 1.55, 5: 2.5}
+AMENITIES = [("wifi", "Free Wi-Fi", 2), ("24_hour_front_desk", "24-hour front desk", 3), ("laundry", "Laundry", 3),
+             ("restaurant", "Restaurant", 3), ("parking", "Parking", 2), ("gym", "Gym", 3),
+             ("room_service", "Room service", 4), ("business_centre", "Business centre", 4),
+             ("accessibility_mobility", "Accessible rooms", 3), ("concierge", "Concierge", 4),
+             ("pool", "Pool", 4), ("spa", "Spa", 4), ("lounge", "Lounge", 4), ("pets_allowed", "Pets allowed", 2)]
+STREETS = {
+    "en": ["{n} {s} Street", "{n} {s} Road", "{n} {s} Lane", "{n} {s} Square"],
+    "fr": ["{n} rue {s}", "{n} avenue {s}", "{n} boulevard {s}"], "es": ["Calle {s}, {n}", "Avenida {s}, {n}"],
+    "it": ["Via {s}, {n}", "Piazza {s}, {n}"], "pt": ["Rua {s}, {n}", "Avenida {s}, {n}"],
+    "de": ["{s}straße {n}", "{s}weg {n}"], "nl": ["{s}straat {n}", "{s}gracht {n}"],
+}
+STREET_WORDS = {
+    "en": ["Albion", "Mill", "Station", "Church", "Victoria", "Market", "Bridge", "Park", "Castle", "King", "Queen", "Harbour"],
+    "fr": ["de la Paix", "Victor Hugo", "des Lilas", "du Port", "Saint-Michel", "de la Gare", "Pasteur"],
+    "es": ["Mayor", "del Sol", "de la Paz", "Real", "San Juan", "del Mar", "Nueva"],
+    "it": ["Roma", "Garibaldi", "Dante", "del Corso", "Mazzini", "Verdi", "Cavour"],
+    "pt": ["Augusta", "do Carmo", "da Liberdade", "das Flores", "do Comércio", "Nova"],
+    "de": ["Linden", "Garten", "Bahnhof", "Schiller", "Goethe", "Markt", "Kirch"],
+    "nl": ["Heren", "Keizers", "Molen", "Kerk", "Linden", "Prinsen"],
+}
+LANG = {"GB": "en", "IE": "en", "US": "en", "CA": "en", "AU": "en", "NZ": "en", "FR": "fr", "BE": "fr", "LU": "fr",
+        "ES": "es", "MX": "es", "AR": "es", "CO": "es", "CL": "es", "PE": "es", "IT": "it", "PT": "pt", "BR": "pt",
+        "DE": "de", "AT": "de", "CH": "de", "NL": "nl"}
+ROOM_TYPES = [   # (name, beds, sleeps, price factor, min stars, max stars)
+    ("Single Room", [("single", 1)], 1, 0.80, 2, 3),
+    ("Standard Double Room", [("double", 1)], 2, 1.00, 2, 4),
+    ("Twin Room", [("single", 2)], 2, 1.00, 2, 5),
+    ("Superior King Room", [("king", 1)], 2, 1.25, 3, 5),
+    ("Family Room", [("double", 1), ("sofabed", 1)], 4, 1.50, 2, 4),
+    ("Junior Suite", [("king", 1), ("sofabed", 1)], 3, 1.90, 4, 5),
+    ("Suite", [("king", 1)], 2, 2.60, 5, 5),
+]
+
+
+def _address(city, rng):
+    lang = LANG.get(city["country_code"], "en")
+    pattern = rng.choice(STREETS[lang])
+    line = pattern.format(n=rng.randint(1, 180), s=rng.choice(STREET_WORDS[lang]))
+    fmt = (COUNTRIES.get(city["country_code"], {}).get("postal_code_format") or "").split("|")[0]
+    postal = "".join(str(rng.randint(0, 9)) if ch == "#" else rng.choice("ABDEFHJLNPRSTUWXY") if ch == "@" else ch
+                     for ch in fmt)
+    return {"line_one": line, "city_name": city["name"], "postal_code": postal or None,
+            "country_code": city["country_code"]}
+
+
+def _base_price(city):
+    if city["id"] in VENUES:
+        return VENUES[city["id"]][0]
+    country = COUNTRIES.get(city["country_code"], {})
+    level = PRICE_LEVEL.get(city["country_code"], CONTINENT_LEVEL.get(country.get("continent"), 70))
+    size = min(1.3, max(0.75, 0.82 + 0.14 * math.log10(max(city["population"], 15000) / 100000)))
+    return level * size
+
+
+@lru_cache(maxsize=2048)
+def city_hotels(city_id):
+    """The city's hotels: most around the centre, two near each known venue.
+    Seeded by city, so the same hotels appear in every search."""
+    city = CITIES[city_id]
+    rng = _rng("hotels", city_id)
+    scale = math.log10(max(city["population"], 15000) / 15000)
+    count = min(60, int(4 + 9 * scale ** 1.5))
+    spread = 0.8 + 1.6 * scale
+    anchors = [(city["latitude"], city["longitude"], count, spread)]
+    anchors += [(la, lo, 2, 1.2) for _, la, lo in VENUES.get(city_id, (0, []))[1]]
+    pool = NAMES + (WARM_NAMES if abs(city["latitude"]) < 35 else [])
+    names = rng.sample(pool, k=len(pool))
+    big = city["population"] >= 200000
+    base = _base_price(city)
     hotels = []
-    for (alat, alon), count, spread_km in anchors:
-        for _ in range(count):
-            lat, lon = _destination(alat, alon, spread_km * rng.random() ** 1.6 + 0.08, rng.uniform(0, 360))
-            stars = rng.choices([2, 3, 4, 5], [0.15, 0.4, 0.33, 0.12])[0]
-            from_centre = _km(lat, lon, *centre)
+    for alat, alon, n, sp in anchors:
+        for _ in range(n):
+            i = len(hotels)
+            lat, lon = _destination(alat, alon, sp * rng.random() ** 1.25 + 0.15, rng.uniform(0, 360))
+            chain = rng.choice([c for c in CHAINS if big or c[2] <= 4]) if rng.random() < (0.3 if big else 0.12) else None
+            if chain:
+                stars = chain[2]
+                name = f"{chain[1]} {city['name']}" + (f" {rng.choice(['Centre', 'Riverside', 'Old Town', 'Station', 'North', 'South'])}"
+                                                       if any(h['name'].startswith(f"{chain[1]} {city['name']}") for h in hotels) else "")
+            else:
+                stars = rng.choices([2, 3, 4, 5], [0.15, 0.42, 0.32, 0.11] if big else [0.25, 0.5, 0.22, 0.03])[0]
+                name = names[i % len(names)]
+                name = name if name.startswith("The ") and rng.random() < 0.5 else f"{name} {rng.choice(KINDS)}"
+            from_centre = km(lat, lon, city["latitude"], city["longitude"])
             central = 1.25 if from_centre < 1.5 else (1.0 if from_centre < 5 else 0.82)
             price = base * STAR_PRICE[stars] * central * rng.uniform(0.82, 1.22)
             score = min(9.7, max(6.0, rng.gauss(6.6 + stars * 0.55, 0.45)))
+            rooms = [r for r in ROOM_TYPES if r[4] <= stars <= r[5] and rng.random() < 0.8] or [ROOM_TYPES[1]]
+            amen = [{"type": t, "description": d} for t, d, min_stars in AMENITIES
+                    if stars >= min_stars and rng.random() < 0.75]
             hotels.append({
-                "id": f"{key}-{len(hotels) + 1:02d}",
-                "name": names[len(hotels)],
-                "city": key,
-                "stars": stars,
-                "guest_score": round(score, 1),
-                "latitude": round(lat, 5), "longitude": round(lon, 5),
+                "id": f"htl_{city_id}_{i + 1:03d}",
+                "name": name,
+                "rating": stars,
+                "review_score": round(score, 1),
+                "review_count": int(rng.lognormvariate(5.5 + stars * 0.3, 0.8)),
+                "chain": {"name": chain[0]} if chain else None,
+                "brand": {"name": chain[1]} if chain else None,
+                "location": {"address": _address(city, rng), "latitude": round(lat, 5), "longitude": round(lon, 5)},
                 "distance_from_centre_km": round(from_centre, 1),
-                "price_per_night": int(round(price)),
-                "currency": CURRENCY,
-                "free_cancellation": rng.random() < 0.55,
+                "amenities": amen,
+                "check_in_information": {"check_in_after_time": rng.choice(["14:00", "15:00", "15:00", "16:00"]),
+                                         "check_out_before_time": rng.choice(["10:00", "11:00", "11:00", "12:00"])},
+                "_price": price, "_rooms": rooms, "_inventory": rng.randint(4, 30), "_cancel_days": rng.choice([1, 2, 3, 7]),
+                "_flexible": rng.random() < 0.85, "_breakfast": rng.random() < 0.8 and stars >= 3 or rng.random() < 0.3,
             })
     return hotels
 
 
-def rooms_free(key, hotel_id, night) -> int:
-    """Rooms free on one night. Seeded by city, hotel and night, so overlapping
-    stays agree and the same dates always give the same answer."""
-    rng = _rng("rooms", key, hotel_id, night.isoformat())
-    roll = rng.random()
-    if roll < SOLD_OUT_CHANCE:
-        return 0
-    if roll < SOLD_OUT_CHANCE + TIGHT_CHANCE:
-        return rng.randint(1, 3)
-    return rng.randint(6, MAX_ROOMS_FREE)
+def _public(h):
+    return {k: v for k, v in h.items() if not k.startswith("_")}
 
 
-def first_short_night(key, hotel_id, check_in, nights, rooms):
-    """The first night without enough rooms, or None if every night has them."""
-    for i in range(nights):
-        night = check_in + timedelta(days=i)
-        free = rooms_free(key, hotel_id, night)
-        if free < rooms:
-            msg = f"Sold out on {night.isoformat()}." if free == 0 else \
-                f"Only {free} room{'s' if free != 1 else ''} free on {night.isoformat()}; {rooms} requested."
-            return {"date": night.isoformat(), "rooms_free": free, "message": msg}
-    return None
+def hotel_by_id(hotel_id):
+    m = re.fullmatch(r"htl_(\d+)_(\d{3})", hotel_id)
+    if m and m.group(1) in CITIES:
+        hotels = city_hotels(m.group(1))
+        i = int(m.group(2)) - 1
+        if 0 <= i < len(hotels):
+            return CITIES[m.group(1)], hotels[i]
+    return None, None
 
 
-def find_place(key, text):
-    """Return (name, lat, lon, matched). Matches a known place by name, ignoring case:
-    exactly, or when every word typed appears in the place's name ("fira gran via"),
-    or the place's name appears in what was typed ("Rijksmuseum, Museumstraat 1").
-    Otherwise falls back to the city centre."""
-    name, _, _, _, (clat, clon), _, places = CITIES[key]
-    t = (text or "").strip().lower()
-    if t:
-        words = set(re.findall(r"\w+", t))
-        for p in places:
-            if p[0].lower() == t:
-                return (*p, True)
-        for p in places:
-            n = p[0].lower()
-            if words <= set(re.findall(r"\w+", n)) or n in t:
-                return (*p, True)
-    return f"{name} city centre", clat, clon, False
+# ----- prices and availability -----
+
+def _season(city, night):
+    lat = city["latitude"]
+    if lat > 23.5:
+        months = [0.82, 0.82, 0.9, 0.98, 1.05, 1.15, 1.25, 1.25, 1.08, 0.98, 0.88, 1.05]
+    elif lat < -23.5:
+        months = [1.25, 1.2, 1.05, 0.95, 0.88, 0.82, 0.85, 0.85, 0.92, 1.0, 1.08, 1.25]
+    else:
+        months = [1.1, 1.05, 1.0, 1.0, 0.95, 0.92, 0.98, 1.0, 0.92, 0.95, 1.0, 1.15]
+    return months[night.month - 1] * (1.12 if night.weekday() in (4, 5) else 1.0)
 
 
-def search(key, check_in, nights, rooms, near):
-    pname, plat, plon, matched = find_place(key, near)
+def _nightly(city, h, room, night):
+    """(price of one room for the night in GBP, rooms of this type free that night)."""
+    rng = _rng("night", h["id"], room[0], night.isoformat())
+    season = _season(city, night)
+    stock = max(1, int(h["_inventory"] * (0.5 if room[3] >= 1.9 else 1.0)))
+    busy = min(0.97, rng.betavariate(2, 2) * season)
+    free = 0 if rng.random() < 0.02 * season else max(0, round(stock * (1 - busy)))
+    price = h["_price"] * room[3] * season * rng.uniform(0.94, 1.06) * (1.12 if free <= 2 else 1.0)
+    return round(price), free
+
+
+def _iso_utc(local_day, hhmm, tz):
+    dt = datetime.combine(local_day, time(*map(int, hhmm.split(":"))), ZoneInfo(tz))
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def rates(city, h, check_in, nights, rooms, guests):
+    """Every room type and rate of the hotel for the stay, with whether it can take the group."""
+    days = [check_in + timedelta(days=i) for i in range(nights)]
+    country = city["country_code"]
+    vat = VAT.get(country, 0.10)
+    breakfast = round(h["_price"] * 0.12 + 6)
     out = []
-    for h in city_hotels(key):
-        short = first_short_night(key, h["id"], check_in, nights, rooms)
-        out.append({**h, "distance_km": round(_km(h["latitude"], h["longitude"], plat, plon), 1),
-                    "nights": nights, "rooms": rooms,
-                    "total_price": h["price_per_night"] * nights * rooms,
-                    "available": short is None, "unavailable_night": short})
-    out.sort(key=lambda h: (h["distance_km"], h["price_per_night"]))
-    return {"name": pname, "latitude": plat, "longitude": plon, "matched": matched}, out
+    for room in h["_rooms"]:
+        name, beds, sleeps = room[0], room[1], room[2]
+        per_night = [_nightly(city, h, room, d) for d in days]
+        free = min(f for _, f in per_night)
+        short = next(((d, f) for d, (_, f) in zip(days, per_night) if f < rooms), None)
+        fits = sleeps * rooms >= guests
+        options = [("room_only", False, 1.0)]
+        if h["_flexible"]:
+            options.append(("room_only", True, 1.12))
+        if h["_breakfast"]:
+            options.append(("breakfast", h["_flexible"], 1.12 if h["_flexible"] else 1.0))
+        room_rates = []
+        for board, flexible, factor in options:
+            nightly = [{"date": d.isoformat(),
+                        "amount": f"{(p * factor + (breakfast * min(guests, sleeps * rooms) / rooms if board == 'breakfast' else 0)) * rooms:.2f}"}
+                       for d, (p, _) in zip(days, per_night)]
+            total = round(sum(float(n["amount"]) for n in nightly), 2)
+            base = round(total / (1 + vat), 2)
+            city_tax = CITY_TAX.get(country, 0) * guests * nights
+            deadline = check_in - timedelta(days=h["_cancel_days"])
+            rid = "rat_" + hashlib.sha256(f"{h['id']}|{name}|{board}|{flexible}|{check_in}|{nights}|{rooms}|{guests}"
+                                          .encode()).hexdigest()[:16]
+            room_rates.append({
+                "id": rid,
+                "board_type": board,
+                "payment_type": "guarantee" if flexible else "pay_now",
+                "total_amount": f"{total:.2f}", "base_amount": f"{base:.2f}", "tax_amount": f"{total - base:.2f}",
+                "due_at_accommodation_amount": f"{city_tax:.2f}", "total_currency": CURRENCY,
+                "nightly_prices": nightly,
+                "cancellation_timeline": [{"refund_amount": f"{total:.2f}", "currency": CURRENCY,
+                                           "before": _iso_utc(deadline, h["check_in_information"]["check_in_after_time"],
+                                                              city["time_zone"])}]
+                if flexible and deadline >= date.today() else [],
+                "quantity_available": free,
+            })
+        out.append({
+            "name": name, "beds": [{"type": t, "count": c} for t, c in beds], "max_occupancy": sleeps,
+            "available": short is None and fits,
+            "unavailable_reason": None if short is None and fits else (
+                f"Sleeps {sleeps}; {rooms} room{'s' if rooms > 1 else ''} cannot take {guests} guests." if not fits
+                else f"Sold out on {short[0].isoformat()}." if short[1] == 0
+                else f"Only {short[1]} room{'s' if short[1] != 1 else ''} of this type free on {short[0].isoformat()}; {rooms} requested."),
+            "rates": room_rates,
+        })
+    return out
 
 
-# ----- request parsing -----
+def _cheapest(room_list, free_cancellation_only):
+    best = None
+    for r in room_list:
+        if not r["available"]:
+            continue
+        for rate in r["rates"]:
+            if free_cancellation_only and not rate["cancellation_timeline"]:
+                continue
+            if best is None or float(rate["total_amount"]) < float(best[1]["total_amount"]):
+                best = (r, rate)
+    if not best:
+        return None
+    r, rate = best
+    return {"room_name": r["name"], "board_type": rate["board_type"], "rate_id": rate["id"],
+            "total_amount": rate["total_amount"], "total_currency": CURRENCY,
+            "free_cancellation_until": rate["cancellation_timeline"][0]["before"] if rate["cancellation_timeline"] else None}
+
+
+# ----- HTTP -----
+
+DOCS = f"""Fake Hotels API (v1). JSON in and out. Read-only: search, no booking.
+
+Prices in {CURRENCY}, as decimal strings ("123.45"). Dates are YYYY-MM-DD. Distances in kilometres.
+A stay is the nights from check_in_date up to, but not including, check_out_date.
+Lists come as {{"data": [...], "meta": {{...}}}}; one item as {{"data": {{...}}}}.
+Errors come as {{"errors": [{{"status", "code", "title", "detail", "source": {{"parameter"}}}}]}}.
+
+GET /v1/cities?q=TEXT&country_code=PT&limit=10
+    Cities of 15,000 people or more, worldwide, best match then largest first. Each has an id, centre,
+    time zone, nearby airports (IATA codes, as in the Fake Flights API) and, for some, known places.
+GET /v1/cities/{{id}}
+GET /v1/hotels/search?city=Porto&check_in_date=YYYY-MM-DD&check_out_date=YYYY-MM-DD&rooms=2&adults=4
+        &children=0&near=TEXT&radius_km=10&min_rating=3&free_cancellation_only=false&sort=distance&limit=30
+    city is a name (the largest city of that name is used; add country_code=XX to choose) or use
+    city_id from /v1/cities. near is a known place name from the city's "places", or "lat,lon";
+    distances are from it, otherwise from the city centre. rooms 1 to {MAX_ROOMS}; adults 1 to {MAX_GUESTS}
+    (default 2 per room); stays 1 to {MAX_NIGHTS} nights; check_in_date from today up to {MAX_DAYS_AHEAD} days ahead.
+    Only hotels that can take the group on every night are returned, each with its cheapest rate.
+    sort: distance (default), price, rating or review_score.
+GET /v1/hotels/{{id}}
+    One hotel: address, rating, amenities, room types.
+GET /v1/hotels/{{id}}/rates?check_in_date=...&check_out_date=...&rooms=2&adults=4
+    Every room type and rate for the stay: board type, nightly prices, cancellation timeline, rooms left,
+    and, for rooms that cannot take the group, why (for example the night that is sold out).
+
+The same query always returns the same results.
+"""
+
+
+class ApiError(Exception):
+    def __init__(self, status, code, detail, parameter=None):
+        super().__init__(detail)
+        self.status, self.code, self.detail, self.parameter = status, code, detail, parameter
+
+    def json(self):
+        titles = {400: "Bad request", 404: "Not found", 405: "Method not allowed"}
+        err = {"status": self.status, "code": self.code, "title": titles[self.status], "detail": self.detail}
+        if self.parameter:
+            err["source"] = {"parameter": self.parameter}
+        return {"errors": [err]}
+
 
 def _one(qs, name, required=False):
     v = qs.get(name, [""])[0].strip()
     if required and not v:
-        raise ApiError(400, f"Missing required parameter '{name}'.")
+        raise ApiError(400, "MISSING_PARAMETER", f"'{name}' is required.", name)
     return v
 
 
-def _city(qs):
-    v = _one(qs, "city", required=True)
-    for key, c in CITIES.items():
-        if v.lower() in (key, c[0].lower()):
-            return key
-    raise ApiError(404, f"Unknown city '{v}'. Known cities: {', '.join(CITIES)}. See GET /v1/cities.")
-
-
-def _date(qs, name):
+def _date_param(qs, name):
     v = _one(qs, name, required=True)
     try:
         d = date.fromisoformat(v)
     except ValueError:
-        raise ApiError(400, f"'{name}' must be a date in the form YYYY-MM-DD, got '{v}'.")
+        raise ApiError(400, "INVALID_DATE", f"'{name}' must be a date in the form YYYY-MM-DD, got '{v}'.", name)
     if d < date.today():
-        raise ApiError(400, f"'{name}' is in the past ({v}).")
+        raise ApiError(400, "DATE_IN_PAST", f"'{name}' is in the past ({v}).", name)
     return d
 
 
-def _int(qs, name, default, lo, hi):
+def _int_param(qs, name, default, lo, hi):
     v = _one(qs, name)
     if not v:
         return default
     if not re.fullmatch(r"\d+", v) or not lo <= int(v) <= hi:
-        raise ApiError(400, f"'{name}' must be a whole number from {lo} to {hi}, got '{v}'.")
+        raise ApiError(400, "INVALID_PARAMETER", f"'{name}' must be a whole number from {lo} to {hi}, got '{v}'.", name)
     return int(v)
 
 
+def _float_param(qs, name, default, lo, hi):
+    v = _one(qs, name)
+    if not v:
+        return default
+    try:
+        x = float(v)
+    except ValueError:
+        x = None
+    if x is None or not lo <= x <= hi:
+        raise ApiError(400, "INVALID_PARAMETER", f"'{name}' must be a number from {lo} to {hi}, got '{v}'.", name)
+    return x
+
+
+def _choice_param(qs, name, options, default):
+    v = _one(qs, name).lower() or default
+    if v not in options:
+        raise ApiError(400, "INVALID_PARAMETER", f"'{name}' must be one of: {', '.join(options)}; got '{v}'.", name)
+    return v
+
+
+def _bool_param(qs, name):
+    return _choice_param(qs, name, ["true", "false"], "false") == "true"
+
+
+def _city_param(qs):
+    city_id = _one(qs, "city_id")
+    if city_id:
+        if city_id not in CITIES:
+            raise ApiError(404, "UNKNOWN_CITY", f"No city with id '{city_id}'. Find ids with GET /v1/cities?q=.", "city_id")
+        return CITIES[city_id]
+    name = _one(qs, "city")
+    if not name:
+        raise ApiError(400, "MISSING_PARAMETER", "Give 'city' (a name) or 'city_id'.", "city")
+    found = find_cities(name, _one(qs, "country_code").upper())
+    if not found:
+        raise ApiError(404, "UNKNOWN_CITY", f"No city called '{name}' with 15,000 people or more. "
+                       "Try GET /v1/cities?q= with part of the name.", "city")
+    return found[0]
+
+
+def _stay_params(qs):
+    check_in, check_out = _date_param(qs, "check_in_date"), _date_param(qs, "check_out_date")
+    nights = (check_out - check_in).days
+    if nights < 1:
+        raise ApiError(400, "INVALID_DATE", "'check_out_date' must be after 'check_in_date'.", "check_out_date")
+    if nights > MAX_NIGHTS:
+        raise ApiError(400, "INVALID_DATE", f"A stay can be at most {MAX_NIGHTS} nights, got {nights}.", "check_out_date")
+    if check_in > date.today() + timedelta(days=MAX_DAYS_AHEAD):
+        raise ApiError(400, "DATE_TOO_FAR", f"'check_in_date' is more than {MAX_DAYS_AHEAD} days ahead.", "check_in_date")
+    rooms = _int_param(qs, "rooms", 1, 1, MAX_ROOMS)
+    adults = _int_param(qs, "adults", min(2 * rooms, MAX_GUESTS), 1, MAX_GUESTS)
+    children = _int_param(qs, "children", 0, 0, MAX_GUESTS)
+    if adults + children > MAX_GUESTS:
+        raise ApiError(400, "INVALID_PARAMETER", f"At most {MAX_GUESTS} guests per search.", "adults")
+    if rooms > adults:
+        raise ApiError(400, "INVALID_PARAMETER", "Each room needs at least one adult: 'rooms' must not exceed 'adults'.", "rooms")
+    return check_in, check_out, nights, rooms, adults, children
+
+
+def _near_param(qs, city):
+    text = _one(qs, "near")
+    if not text:
+        return {"name": f"{city['name']} city centre", "latitude": city["latitude"],
+                "longitude": city["longitude"], "matched": None}
+    m = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*", text)
+    if m:
+        la, lo = float(m.group(1)), float(m.group(2))
+        if not (-90 <= la <= 90 and -180 <= lo <= 180):
+            raise ApiError(400, "INVALID_PARAMETER", "'near' coordinates must be 'latitude,longitude'.", "near")
+        return {"name": f"{la},{lo}", "latitude": la, "longitude": lo, "matched": True}
+    t, words = _fold(text), set(re.findall(r"\w+", _fold(text)))
+    places = VENUES.get(city["id"], (0, []))[1]
+    for n, la, lo in places:
+        name = _fold(n)
+        if name == t or words <= set(re.findall(r"\w+", name)) or name in t:
+            return {"name": n, "latitude": la, "longitude": lo, "matched": True}
+    return {"name": f"{city['name']} city centre", "latitude": city["latitude"], "longitude": city["longitude"],
+            "matched": False, "note": f"'{text}' is not a known place in {city['name']}; distances are from the "
+                                      "city centre. Pass 'near' as 'latitude,longitude' for any other place."}
+
+
 def route(path, qs):
-    """Return (status, body) for a GET request. body is a dict, or a str for plain text."""
+    """Return (status, body) for a GET request; body is a dict, or a str for plain text."""
     path = path.rstrip("/") or "/"
     if path in ("/", "/v1", "/v1/docs"):
         return 200, DOCS
     if path == "/v1/cities":
-        return 200, {"cities": [_city_json(k) for k in CITIES]}
-    if path == "/v1/hotels/search":
-        key = _city(qs)
-        check_in, check_out = _date(qs, "check_in"), _date(qs, "check_out")
-        nights = (check_out - check_in).days
-        if nights < 1:
-            raise ApiError(400, "'check_out' must be after 'check_in'.")
-        if nights > MAX_NIGHTS:
-            raise ApiError(400, f"A stay can be at most {MAX_NIGHTS} nights, got {nights}.")
-        if check_in > date.today() + timedelta(days=MAX_DAYS_AHEAD):
-            raise ApiError(400, f"'check_in' is more than {MAX_DAYS_AHEAD} days ahead ({check_in}).")
-        rooms = _int(qs, "rooms", 1, 1, MAX_ROOMS)
-        near, hotels = search(key, check_in, nights, rooms, _one(qs, "near"))
-        return 200, {
-            "query": {"city": key, "check_in": check_in.isoformat(), "check_out": check_out.isoformat(),
-                      "nights": nights, "rooms": rooms, "near": _one(qs, "near") or None},
-            "near": near, "currency": CURRENCY, "hotels": hotels,
-        }
-    m = re.fullmatch(r"/v1/hotels/([^/]+)", path)
+        q = _one(qs, "q", required=True)
+        found = find_cities(q, _one(qs, "country_code").upper())
+        limit = _int_param(qs, "limit", 10, 1, 100)
+        return 200, {"data": [city_json(c) for c in found[:limit]],
+                     "meta": {"count": min(len(found), limit), "total": len(found)}}
+    m = re.fullmatch(r"/v1/cities/(\d+)", path)
     if m:
-        hotel_id = unquote(m.group(1)).lower()
-        key = hotel_id.rsplit("-", 1)[0]
-        if key in CITIES:
-            for h in city_hotels(key):
-                if h["id"] == hotel_id:
-                    return 200, h
-        raise ApiError(404, f"No hotel with id '{hotel_id}'. Ids come from GET /v1/hotels/search.")
-    raise ApiError(404, f"No endpoint at '{path}'. See GET /v1/docs.")
+        if m.group(1) not in CITIES:
+            raise ApiError(404, "UNKNOWN_CITY", f"No city with id '{m.group(1)}'.")
+        return 200, {"data": city_json(CITIES[m.group(1)])}
+    if path == "/v1/hotels/search":
+        city = _city_param(qs)
+        check_in, check_out, nights, rooms, adults, children = _stay_params(qs)
+        near = _near_param(qs, city)
+        radius = _float_param(qs, "radius_km", 50, 0.1, 100)
+        min_rating = _int_param(qs, "min_rating", 1, 1, 5)
+        free_cancel = _bool_param(qs, "free_cancellation_only")
+        sort = _choice_param(qs, "sort", ["distance", "price", "rating", "review_score"], "distance")
+        limit = _int_param(qs, "limit", 30, 1, 100)
+        guests = adults + children
+        results, unavailable = [], 0
+        for h in city_hotels(city["id"]):
+            dist = km(h["location"]["latitude"], h["location"]["longitude"], near["latitude"], near["longitude"])
+            if dist > radius or h["rating"] < min_rating:
+                continue
+            cheapest = _cheapest(rates(city, h, check_in, nights, rooms, guests), free_cancel)
+            if not cheapest:
+                unavailable += 1
+                continue
+            results.append({**_public(h), "distance_km": round(dist, 1), "cheapest_rate": cheapest})
+        key = {"distance": lambda r: (r["distance_km"], float(r["cheapest_rate"]["total_amount"])),
+               "price": lambda r: (float(r["cheapest_rate"]["total_amount"]), r["distance_km"]),
+               "rating": lambda r: (-r["rating"], -r["review_score"], r["distance_km"]),
+               "review_score": lambda r: (-r["review_score"], r["distance_km"])}[sort]
+        results.sort(key=key)
+        return 200, {"data": results[:limit], "meta": {
+            "count": min(len(results), limit), "total": len(results), "unavailable_for_these_dates": unavailable,
+            "currency": CURRENCY, "city": city_json(city, brief=True), "near": near,
+            "search": {"check_in_date": check_in.isoformat(), "check_out_date": check_out.isoformat(), "nights": nights,
+                       "rooms": rooms, "adults": adults, "children": children, "radius_km": radius,
+                       "min_rating": min_rating, "free_cancellation_only": free_cancel, "sort": sort}}}
+    m = re.fullmatch(r"/v1/hotels/([^/]+)(/rates)?", path)
+    if m:
+        city, h = hotel_by_id(m.group(1))
+        if not h:
+            raise ApiError(404, "UNKNOWN_HOTEL", f"No hotel with id '{m.group(1)}'. Ids come from GET /v1/hotels/search.")
+        if not m.group(2):
+            rooms = [{"name": r[0], "beds": [{"type": t, "count": c} for t, c in r[1]], "max_occupancy": r[2]}
+                     for r in h["_rooms"]]
+            return 200, {"data": {**_public(h), "city": city_json(city, brief=True), "rooms": rooms}}
+        check_in, check_out, nights, rooms, adults, children = _stay_params(qs)
+        return 200, {"data": {"hotel_id": h["id"], "name": h["name"], "check_in_date": check_in.isoformat(),
+                              "check_out_date": check_out.isoformat(), "nights": nights, "rooms": rooms,
+                              "adults": adults, "children": children,
+                              "room_types": rates(city, h, check_in, nights, rooms, adults + children)}}
+    raise ApiError(404, "NOT_FOUND", f"No endpoint at '{path}'. See GET /v1/docs.")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -325,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             status, body = route(url.path, parse_qs(url.query))
         except ApiError as e:
-            status, body = e.status, {"error": {"status": e.status, "message": e.message}}
+            status, body = e.status, e.json()
         self._send(status, body)
 
     def do_OPTIONS(self):
@@ -336,7 +667,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _not_allowed(self):
-        self._send(405, {"error": {"status": 405, "message": "This API is read-only: use GET."}})
+        self._send(405, ApiError(405, "METHOD_NOT_ALLOWED", "This API is read-only: use GET.").json())
 
     do_POST = do_PUT = do_PATCH = do_DELETE = _not_allowed
 
