@@ -8,8 +8,10 @@ that need hotel data without a real supplier.
 nearest airports. The airport codes match the Fake Flights API, so a trip
 planner can join the two. Twelve cities also have real venues and landmarks to
 search near: London, Paris, Barcelona, Amsterdam, Berlin, Rome, Lisbon, New
-York, Dubai, Tokyo, Singapore and Edinburgh. For anywhere else, `near` takes
-coordinates.
+York, Dubai, Tokyo, Singapore and Edinburgh. Beaches and old towns are known
+for Barcelona, Lisbon, Porto, Málaga, Palma, Faro, Naples, Athens, Heraklion,
+Nice, Valencia, Seville, Dubrovnik and Split. For anywhere else, `near` takes
+coordinates (positions of places are approximate).
 
 **Generated:** the hotels and everything about them. Larger cities have more
 hotels (up to about 60), spread around the centre, with a mix of independents
@@ -48,10 +50,11 @@ Self-check: `python3 test_server.py`.
 - `GET /` and `GET /v1/docs` return a plain-text summary of the endpoints.
 - A list comes as `{"data": [...], "meta": {...}}` and a single item as `{"data": {...}}`.
 - Money is pounds sterling (`GBP`), given as decimal strings such as `"123.45"`, as real hotel APIs do. Parse them before doing arithmetic.
-- Dates are `YYYY-MM-DD`. A stay is the nights from `check_in_date` up to, but not including, `check_out_date`: 1 to 30 nights, checking in from today to 330 days ahead (the error for a later date names the last allowed date).
+- Dates are `YYYY-MM-DD`. A stay is the nights from `check_in_date` up to, but not including, `check_out_date`: 1 to 30 nights, checking in from today to 330 days ahead (only `check_in_date` is limited; checking out may fall later) (the error for a later date names the last allowed date).
 - Cancellation deadlines (`before`) are in UTC, for example `"2027-05-11T15:00:00Z"`.
 - Distances are in kilometres. `rating` is the star rating, 1 to 5. `review_score` runs from 6.0 to 9.7.
 - CORS is open (`Access-Control-Allow-Origin: *`), so a web page can call the API directly.
+- Unknown query parameters are an error (400), so a misspelt one is never silently ignored.
 - Errors come as a list, with HTTP status 400 (bad input) or 404 (unknown city, hotel or path):
 
 ```bash
@@ -77,8 +80,10 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-17
 
 ## `GET /v1/cities`
 
-Find a city. Exact name matches come first, then names starting with the text,
-then names containing it, with larger cities first within each group.
+Find a city. Exact name matches come first, then exact matches of other names
+(English and other spellings, so `Heraklion` finds Irákleion and `Seville` finds
+Sevilla), then names starting with the text, then names containing it, with
+larger cities first within each group.
 
 | Parameter | Required | Meaning |
 |---|---|---|
@@ -124,13 +129,24 @@ curl "http://127.0.0.1:8102/v1/cities?q=porto&limit=1"
           "size": "medium"
         }
       ],
-      "places": [],
-      "hotel_count": 16
+      "places": [
+        {
+          "name": "Ribeira",
+          "latitude": 41.1407,
+          "longitude": -8.6131
+        },
+        {
+          "name": "Matosinhos Beach",
+          "latitude": 41.177,
+          "longitude": -8.69
+        }
+      ],
+      "hotel_count": 20
     }
   ],
   "meta": {
     "count": 1,
-    "total": 27
+    "total": 30
   }
 }
 ```
@@ -144,12 +160,13 @@ its cheapest rate.
 
 | Parameter | Required | Meaning |
 |---|---|---|
-| `city` or `city_id` | yes | A city name (the largest city of that name; add `country_code` to choose another) or an `id` from `/v1/cities`. |
+| `city` or `city_id` | yes | A city name (the largest city of that name; add `country_code` to choose another) or an `id` from `/v1/cities`. If other cities of 50,000 or more share the name and no `country_code` was given, `meta.other_cities_with_this_name` lists them and `meta.note` says so: `city=Valencia` alone means Valencia in Venezuela. |
 | `check_in_date`, `check_out_date` | yes | The stay. |
 | `rooms` | no | Rooms needed every night, 1 to 9. Default 1. All rooms are one room type, and rooms sleep at most 4, so ask for at least guests / 4 rooms (rounded up), or the search returns 400. Guests / 2 rooms fits most hotels. |
 | `adults` | no | 1 to 18, at least one per room. Default 2 per room. |
-| `children` | no | 0 to 17. Children count towards room occupancy. Default 0. |
-| `near` | no | A known place in the city, by name (`Camp Nou`, `fira gran via`), or `latitude,longitude` for any other place. Distances are measured from it, or from the city centre without it. `meta.near.matched` is `false` if the name was not recognised. |
+| `children` | no | 0 to 17. Children count towards room occupancy but pay no city tax. Default 0. |
+| `infants` | no | Babies under 2 who sleep in a cot: free, at most one per room, not counted towards occupancy. Default 0. |
+| `near` | no | A known place in the city, by name (`Camp Nou`, `fira gran via`), or `latitude,longitude` for any other place. Distances are measured from it, or from the city centre without it. `meta.near.matched` is `true` for a recognised place or coordinates, `false` if the name was not recognised (distances are then from the centre, and `meta.near.note` says so), and `null` without `near`. |
 | `radius_km` | no | Only hotels within this distance of `near` or the centre. 0.1 to 100. Default 50. |
 | `min_rating` | no | Minimum stars, 1 to 5. |
 | `free_cancellation_only` | no | `true` to use only rates that can be cancelled for a full refund. Default `false`. |
@@ -168,7 +185,7 @@ name, board type, `rate_id`, `total_amount` for the whole stay and all rooms,
 `total_amount`), and `free_cancellation_until` (`null` if non-refundable).
 
 Example: two rooms for four adults in Porto, Friday to Monday (the full response
-has 15 hotels):
+has 19 hotels):
 
 ```bash
 curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14&check_out_date=2027-05-17&rooms=2&adults=4&limit=2"
@@ -308,7 +325,7 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
   ],
   "meta": {
     "count": 2,
-    "total": 15,
+    "total": 19,
     "unavailable_for_these_dates": 1,
     "unavailable_because_rooms_too_small": 0,
     "currency": "GBP",
@@ -327,6 +344,27 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
       "longitude": -8.611,
       "matched": null
     },
+    "other_cities_with_this_name": [
+      {
+        "id": "3031582",
+        "name": "Bordeaux",
+        "country_code": "FR",
+        "population": 265328
+      },
+      {
+        "id": "3391360",
+        "name": "Santana",
+        "country_code": "BR",
+        "population": 118803
+      },
+      {
+        "id": "2035610",
+        "name": "Nehe",
+        "country_code": "CN",
+        "population": 108253
+      }
+    ],
+    "note": "'Porto' also names other cities; add country_code (for example country_code=FR) or use city_id to choose.",
     "search": {
       "check_in_date": "2027-05-14",
       "check_out_date": "2027-05-17",
@@ -334,6 +372,7 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
       "rooms": 2,
       "adults": 4,
       "children": 0,
+      "infants": 0,
       "radius_km": 50,
       "min_rating": 1,
       "free_cancellation_only": false,
@@ -464,7 +503,7 @@ curl "http://127.0.0.1:8102/v1/hotels/htl_2735943_015"
 ## `GET /v1/hotels/{id}/rates`
 
 Every room type of one hotel for a stay, with all its rates. It takes the same
-`check_in_date`, `check_out_date`, `rooms`, `adults` and `children` as search.
+`check_in_date`, `check_out_date`, `rooms`, `adults`, `children` and `infants` as search.
 
 Each room type has `available` and, when `false`, an `unavailable_reason`. That
 is either the first night without enough rooms of that type ("Sold out on
@@ -479,7 +518,7 @@ Each rate has:
 | `board_type` | `room_only` or `breakfast`. |
 | `payment_type` | `pay_now` (non-refundable, paid at booking) or `guarantee` (card held, pay at the hotel). |
 | `total_amount` | For all rooms and nights: `base_amount` plus `tax_amount` (VAT). |
-| `due_at_accommodation_amount` | Local city tax, paid at the hotel on top of `total_amount`; `"0.00"` where there is none. |
+| `due_at_accommodation_amount` | Local city tax for the adults, paid at the hotel on top of `total_amount`; `"0.00"` where there is none. |
 | `nightly_prices` | One entry per night (all rooms together); weekends and busy nights cost more. |
 | `cancellation_timeline` | `[{"refund_amount", "currency", "before"}]`: a full refund before that time. An empty list means non-refundable. |
 | `quantity_available` | Rooms of this type free on every night of the stay. |
@@ -501,6 +540,7 @@ curl "http://127.0.0.1:8102/v1/hotels/htl_2735943_015/rates?check_in_date=2027-0
     "rooms": 2,
     "adults": 4,
     "children": 0,
+    "infants": 0,
     "room_types": [
       {
         "name": "Standard Double Room",

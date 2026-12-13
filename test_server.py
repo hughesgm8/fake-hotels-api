@@ -104,6 +104,20 @@ class HotelsApiTest(unittest.TestCase):
         _, body = self.get("/v1/cities?q=rome&country_code=IT&limit=1")
         self.assertEqual({a["size"] for a in body["data"][0]["airports"]} - {"large", "medium"}, set())
 
+    def test_trial_2_fixes(self):
+        _, body = self.get("/v1/cities?q=heraklion")
+        self.assertEqual(body["data"][0]["country_code"], "GR")
+        _, body = self.search("&country_code=ES&rooms=1&adults=2&children=1&infants=1&near=Barceloneta+Beach&limit=1")
+        self.assertTrue(body["meta"]["near"]["matched"])
+        self.assertEqual(body["meta"]["search"]["infants"], 1)
+        self.assertNotIn("other_cities_with_this_name", body["meta"])
+        tax = float(body["data"][0]["cheapest_rate"]["due_at_accommodation_amount"])
+        self.assertAlmostEqual(tax, server.CITY_TAX["ES"] * 2 * 3)   # adults only
+        _, body = self.search("", "city=Valencia")
+        self.assertIn("ES", [c["country_code"] for c in body["meta"]["other_cities_with_this_name"]])
+        status, body = self.search("&infant=1")
+        self.assertEqual((status, body["errors"][0]["code"]), (400, "UNKNOWN_PARAMETER"))
+
 
 if __name__ == "__main__":
     unittest.main()

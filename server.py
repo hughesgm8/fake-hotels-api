@@ -49,6 +49,7 @@ def _load_cities():
     for r in csv.DictReader(open(DATA / "cities.csv", encoding="utf-8")):
         r["latitude"], r["longitude"], r["population"] = float(r["latitude"]), float(r["longitude"]), int(r["population"] or 0)
         r["_name"], r["_ascii"] = _fold(r["name"]), _fold(r["ascii_name"])
+        r["_alts"] = {_fold(n) for n in r["alt_names"].split("|") if n}
         out[r["id"]] = r
     return out
 
@@ -117,6 +118,29 @@ CITY_TAX = {"FR": 2.5, "IT": 4.0, "ES": 3.0, "PT": 2.0, "NL": 6.0, "DE": 4.0, "A
             "GR": 3.0, "HR": 1.5, "CZ": 1.5, "HU": 3.0, "CH": 3.0, "JP": 1.5}   # per guest per night, GBP
 
 
+# More known places (beaches and old towns) for popular warm cities, without changing their prices.
+EXTRA_PLACES = {
+    "3128760": [("Barceloneta Beach", 41.3784, 2.1925), ("Gothic Quarter", 41.3833, 2.1767)],
+    "2267057": [("Alfama", 38.7116, -9.1300)],
+    "2735943": [("Ribeira", 41.1407, -8.6131), ("Matosinhos Beach", 41.1770, -8.6900)],
+    "2514256": [("Malagueta Beach", 36.7196, -4.4095), ("Málaga Cathedral", 36.7202, -4.4194)],
+    "2512989": [("Palma Cathedral", 39.5675, 2.6484), ("Can Pere Antoni Beach", 39.5660, 2.6610)],
+    "2268339": [("Faro Old Town", 37.0130, -7.9350), ("Praia de Faro", 37.0050, -7.9900)],
+    "3172394": [("Naples Historic Centre", 40.8500, 14.2580), ("Lungomare Caracciolo", 40.8330, 14.2380)],
+    "264371": [("Acropolis", 37.9715, 23.7257), ("Plaka", 37.9726, 23.7290)],
+    "261745": [("Koules Fortress", 35.3433, 25.1375), ("Knossos", 35.2980, 25.1630)],
+    "2990440": [("Promenade des Anglais", 43.6947, 7.2600), ("Vieux Nice", 43.6970, 7.2760)],
+    "2509954": [("Malvarrosa Beach", 39.4780, -0.3230), ("Ciutat Vella", 39.4750, -0.3760)],
+    "2510911": [("Seville Cathedral", 37.3858, -5.9931), ("Plaza de España", 37.3772, -5.9869)],
+    "3201047": [("Dubrovnik Old Town", 42.6407, 18.1085), ("Banje Beach", 42.6410, 18.1170)],
+    "3190261": [("Diocletian's Palace", 43.5081, 16.4402), ("Bačvice Beach", 43.5020, 16.4470)],
+}
+
+
+def _places(city_id):
+    return VENUES.get(city_id, (0, []))[1] + EXTRA_PLACES.get(city_id, [])
+
+
 def city_json(c, brief=False):
     country = COUNTRIES.get(c["country_code"], {})
     out = {"id": c["id"], "name": c["name"], "country_code": c["country_code"],
@@ -127,14 +151,14 @@ def city_json(c, brief=False):
     out["population"] = c["population"]
     out["airports"] = [{"iata_code": code, "distance_km": int(d), "size": size}
                        for code, d, size in (a.split(":") for a in c["airports"].split())]
-    out["places"] = [{"name": n, "latitude": la, "longitude": lo} for n, la, lo in VENUES.get(c["id"], (0, []))[1]]
+    out["places"] = [{"name": n, "latitude": la, "longitude": lo} for n, la, lo in _places(c["id"])]
     out["hotel_count"] = len(city_hotels(c["id"]))
     return out
 
 
 def find_cities(q, country=""):
-    """Cities matching q, best first: exact name, then names starting with q, then containing it;
-    larger cities first within each."""
+    """Cities matching q, best first: exact name, then exact other name, then names starting with q,
+    then containing it; larger cities first within each."""
     q = _fold(q)
     out = []
     for c in CITIES.values():
@@ -143,10 +167,12 @@ def find_cities(q, country=""):
         names = (c["_name"], c["_ascii"])
         if q in names:
             rank = 0
-        elif any(n.startswith(q) for n in names):
+        elif q in c["_alts"]:   # another name, such as Heraklion for Irákleion
             rank = 1
-        elif any(q in n for n in names):
+        elif any(n.startswith(q) for n in names):
             rank = 2
+        elif any(q in n for n in names):
+            rank = 3
         else:
             continue
         out.append((rank, -c["population"], c["id"]))
@@ -350,7 +376,7 @@ def city_hotels(city_id):
     count = min(60, int(4 + 9 * scale ** 1.5))
     spread = 0.8 + 1.6 * scale
     anchors = [(city["latitude"], city["longitude"], count, spread)]
-    anchors += [(la, lo, 2, 1.2) for _, la, lo in VENUES.get(city_id, (0, []))[1]]
+    anchors += [(la, lo, 2, 1.2) for _, la, lo in _places(city_id)]
     pool = NAMES + (WARM_NAMES if abs(city["latitude"]) < 35 else [])
     names = rng.sample(pool, k=len(pool))
     local = LOCAL_NAMES.get(_lang(city))
@@ -449,7 +475,7 @@ def _iso_utc(local_day, hhmm, tz):
     return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def rates(city, h, check_in, nights, rooms, guests):
+def rates(city, h, check_in, nights, rooms, guests, adults):
     """Every room type and rate of the hotel for the stay, with whether it can take the group."""
     days = [check_in + timedelta(days=i) for i in range(nights)]
     country = city["country_code"]
@@ -474,7 +500,7 @@ def rates(city, h, check_in, nights, rooms, guests):
                        for d, (p, _) in zip(days, per_night)]
             total = round(sum(float(n["amount"]) for n in nightly), 2)
             base = round(total / (1 + vat), 2)
-            city_tax = CITY_TAX.get(country, 0) * guests * nights
+            city_tax = CITY_TAX.get(country, 0) * adults * nights   # children are exempt, as in most cities
             deadline = check_in - timedelta(days=h["_cancel_days"])
             rid = "rat_" + hashlib.sha256(f"{h['id']}|{name}|{board}|{flexible}|{check_in}|{nights}|{rooms}|{guests}"
                                           .encode()).hexdigest()[:16]
@@ -530,9 +556,11 @@ Prices in {CURRENCY}, as decimal strings ("123.45"). Dates are YYYY-MM-DD. Dista
 A stay is the nights from check_in_date up to, but not including, check_out_date.
 Lists come as {{"data": [...], "meta": {{...}}}}; one item as {{"data": {{...}}}}.
 Errors come as {{"errors": [{{"status", "code", "title", "detail", "source": {{"parameter"}}}}]}}.
+Unknown query parameters are a 400 error.
 
 GET /v1/cities?q=TEXT&country_code=PT&limit=10
-    Cities of 15,000 people or more, worldwide, best match then largest first. Each has an id, centre,
+    Cities of 15,000 people or more, worldwide, best match then largest first. Other spellings match too
+    (Heraklion, Seville). Each has an id, centre,
     time zone, nearby airports and, for some, known places. Airports are IATA codes, as in the Fake
     Flights API, with distance_km and size: up to 3 large or medium airports within 150 km, those within
     60 km first, large before medium, then nearest first.
@@ -542,7 +570,10 @@ GET /v1/hotels/search?city=Porto&check_in_date=YYYY-MM-DD&check_out_date=YYYY-MM
     city is a name (the largest city of that name is used; add country_code=XX to choose) or use
     city_id from /v1/cities. near is a known place name from the city's "places", or "lat,lon";
     distances are from it, otherwise from the city centre. rooms 1 to {MAX_ROOMS}; adults 1 to {MAX_GUESTS}
-    (default 2 per room); stays 1 to {MAX_NIGHTS} nights; check_in_date from today up to {MAX_DAYS_AHEAD} days ahead.
+    (default 2 per room); children 0 to 17 (no city tax); infants (under 2, in a cot) at most one per room,
+    not counted towards occupancy; stays 1 to {MAX_NIGHTS} nights; check_in_date from today up to
+    {MAX_DAYS_AHEAD} days ahead (check-out may fall later). Without country_code, meta warns when other
+    cities share the name (Valencia alone means Venezuela).
     All rooms of a booking are one room type, and the group is shared across them. Rooms sleep 1 to
     {MAX_SLEEPS}, so ask for at least guests / {MAX_SLEEPS} rooms (rounded up), or 400; for most groups,
     guests / 2 rooms fits more hotels.
@@ -641,6 +672,16 @@ def _city_param(qs):
     return found[0]
 
 
+def _same_name(city, qs):
+    """Other sizeable cities the 'city' name could mean, to warn when no country_code was given."""
+    if _one(qs, "city_id") or _one(qs, "country_code"):
+        return []
+    q = _fold(_one(qs, "city"))
+    return [{"id": c["id"], "name": c["name"], "country_code": c["country_code"], "population": c["population"]}
+            for c in find_cities(q) if c["id"] != city["id"] and c["population"] >= 50000
+            and (q in (c["_name"], c["_ascii"]) or q in c["_alts"])][:3]
+
+
 def _stay_params(qs):
     check_in, check_out = _date_param(qs, "check_in_date"), _date_param(qs, "check_out_date")
     nights = (check_out - check_in).days
@@ -664,7 +705,8 @@ def _stay_params(qs):
         raise ApiError(400, "INVALID_PARAMETER", f"{adults + children} guests do not fit in {rooms} room"
                        f"{'s' if rooms > 1 else ''}: the largest rooms sleep {MAX_SLEEPS}, so ask for at least {need} rooms.",
                        "rooms")
-    return check_in, check_out, nights, rooms, adults, children
+    infants = _int_param(qs, "infants", 0, 0, rooms)
+    return check_in, check_out, nights, rooms, adults, children, infants
 
 
 def _near_param(qs, city):
@@ -679,7 +721,7 @@ def _near_param(qs, city):
             raise ApiError(400, "INVALID_PARAMETER", "'near' coordinates must be 'latitude,longitude'.", "near")
         return {"name": f"{la},{lo}", "latitude": la, "longitude": lo, "matched": True}
     t, words = _fold(text), set(re.findall(r"\w+", _fold(text)))
-    places = VENUES.get(city["id"], (0, []))[1]
+    places = _places(city["id"])
     for n, la, lo in places:
         name = _fold(n)
         if name == t or words <= set(re.findall(r"\w+", name)) or name in t:
@@ -689,12 +731,23 @@ def _near_param(qs, city):
                                       "city centre. Pass 'near' as 'latitude,longitude' for any other place."}
 
 
+def _known(qs, *names):
+    unknown = sorted(set(qs) - set(names))
+    if unknown:
+        hint = f"Parameters here: {', '.join(names)}." if names else "This endpoint takes no parameters."
+        raise ApiError(400, "UNKNOWN_PARAMETER", f"Unknown parameter '{unknown[0]}'. {hint}", unknown[0])
+
+
+STAY = ("check_in_date", "check_out_date", "rooms", "adults", "children", "infants")
+
+
 def route(path, qs):
     """Return (status, body) for a GET request; body is a dict, or a str for plain text."""
     path = path.rstrip("/") or "/"
     if path in ("/", "/v1", "/v1/docs"):
         return 200, DOCS
     if path == "/v1/cities":
+        _known(qs, "q", "country_code", "limit")
         q = _one(qs, "q", required=True)
         found = find_cities(q, _one(qs, "country_code").upper())
         limit = _int_param(qs, "limit", 10, 1, 100)
@@ -702,12 +755,16 @@ def route(path, qs):
                      "meta": {"count": min(len(found), limit), "total": len(found)}}
     m = re.fullmatch(r"/v1/cities/(\d+)", path)
     if m:
+        _known(qs)
         if m.group(1) not in CITIES:
             raise ApiError(404, "UNKNOWN_CITY", f"No city with id '{m.group(1)}'.")
         return 200, {"data": city_json(CITIES[m.group(1)])}
     if path == "/v1/hotels/search":
+        _known(qs, "city", "city_id", "country_code", *STAY, "near", "radius_km", "min_rating",
+               "free_cancellation_only", "sort", "limit")
         city = _city_param(qs)
-        check_in, check_out, nights, rooms, adults, children = _stay_params(qs)
+        others = _same_name(city, qs)
+        check_in, check_out, nights, rooms, adults, children, infants = _stay_params(qs)
         near = _near_param(qs, city)
         radius = _float_param(qs, "radius_km", 50, 0.1, 100)
         min_rating = _int_param(qs, "min_rating", 1, 1, 5)
@@ -720,7 +777,7 @@ def route(path, qs):
             dist = km(h["location"]["latitude"], h["location"]["longitude"], near["latitude"], near["longitude"])
             if dist > radius or h["rating"] < min_rating:
                 continue
-            room_list = rates(city, h, check_in, nights, rooms, guests)
+            room_list = rates(city, h, check_in, nights, rooms, guests, adults)
             cheapest = _cheapest(room_list, free_cancel)
             if not cheapest:
                 unavailable += 1
@@ -736,23 +793,28 @@ def route(path, qs):
             "count": min(len(results), limit), "total": len(results), "unavailable_for_these_dates": unavailable,
             "unavailable_because_rooms_too_small": too_small,
             "currency": CURRENCY, "city": city_json(city, brief=True), "near": near,
+            **({"other_cities_with_this_name": others,
+                "note": f"'{_one(qs, 'city')}' also names other cities; add country_code (for example "
+                        f"country_code={others[0]['country_code']}) or use city_id to choose."} if others else {}),
             "search": {"check_in_date": check_in.isoformat(), "check_out_date": check_out.isoformat(), "nights": nights,
-                       "rooms": rooms, "adults": adults, "children": children, "radius_km": radius,
+                       "rooms": rooms, "adults": adults, "children": children, "infants": infants, "radius_km": radius,
                        "min_rating": min_rating, "free_cancellation_only": free_cancel, "sort": sort}}}
     m = re.fullmatch(r"/v1/hotels/([^/]+)(/rates)?", path)
     if m:
         city, h = hotel_by_id(m.group(1))
         if not h:
             raise ApiError(404, "UNKNOWN_HOTEL", f"No hotel with id '{m.group(1)}'. Ids come from GET /v1/hotels/search.")
+        _known(qs, *STAY) if m.group(2) else _known(qs)
         if not m.group(2):
             rooms = [{"name": r[0], "beds": [{"type": t, "count": c} for t, c in r[1]], "max_occupancy": r[2]}
                      for r in h["_rooms"]]
             return 200, {"data": {**_public(h), "city": city_json(city, brief=True), "rooms": rooms}}
-        check_in, check_out, nights, rooms, adults, children = _stay_params(qs)
+        check_in, check_out, nights, rooms, adults, children, infants = _stay_params(qs)
         return 200, {"data": {"hotel_id": h["id"], "name": h["name"], "check_in_date": check_in.isoformat(),
                               "check_out_date": check_out.isoformat(), "nights": nights, "rooms": rooms,
                               "adults": adults, "children": children,
-                              "room_types": rates(city, h, check_in, nights, rooms, adults + children)}}
+                              "infants": infants,
+                              "room_types": rates(city, h, check_in, nights, rooms, adults + children, adults)}}
     raise ApiError(404, "NOT_FOUND", f"No endpoint at '{path}'. See GET /v1/docs.")
 
 

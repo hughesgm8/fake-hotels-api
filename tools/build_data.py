@@ -12,6 +12,7 @@ Sources (downloaded 2026-12-13):
 import csv
 import math
 import sys
+import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
@@ -20,6 +21,25 @@ def km(la1, lo1, la2, lo2):
     la1, lo1, la2, lo2 = map(math.radians, (la1, lo1, la2, lo2))
     h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
     return 2 * 6371.0 * math.asin(math.sqrt(h))
+
+
+def fold(text):
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(ch))
+
+
+def alt_names(r):
+    """Other names in Latin script (Heraklion for Irákleion, Seville for Sevilla), for cities of 50,000 or
+    more. Spellings that differ only by accents are kept once."""
+    if int(r[14] or 0) < 50000:
+        return ""
+    seen, out = {fold(r[1]), fold(r[2])}, []
+    for n in r[3].split(","):
+        n = n.strip()
+        if (2 < len(n) <= 30 and not n.isupper() and all(ord(ch) < 0x250 or ch in " -'" for ch in n)
+                and fold(n) not in seen):
+            seen.add(fold(n))
+            out.append(n)
+    return "|".join(out)
 
 
 def main(cities_path, countries_path, airports_path):
@@ -40,11 +60,11 @@ def main(cities_path, countries_path, airports_path):
         near = sorted((d, a) for d, a in near if d <= 150)
         best = sorted(near, key=lambda x: (x[0] > 60, x[1][3] != "large", x[0]))[:3]
         rows.append([r[0], r[1], r[2], r[8], f"{la:.4f}", f"{lo:.4f}", r[14], r[17],
-                     " ".join(f"{a[0]}:{round(d)}:{a[3]}" for d, a in best)])
+                     " ".join(f"{a[0]}:{round(d)}:{a[3]}" for d, a in best), alt_names(r)])
     with open(out_dir / "cities.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["id", "name", "ascii_name", "country_code", "latitude", "longitude", "population",
-                    "time_zone", "airports"])
+                    "time_zone", "airports", "alt_names"])
         w.writerows(rows)
 
     countries = []
