@@ -189,6 +189,59 @@ NAMES = ["The Linden", "Harbourview", "Northgate", "The Alder", "Old Mill", "The
 WARM_NAMES = ["Palm Court", "Cypress", "Olive Grove", "Lemon Tree", "Coral Reef", "Monsoon", "Jasmine",
               "Lotus Garden", "Bamboo", "Saffron", "Tamarind", "Bougainvillea"]   # only within 35 degrees of the equator
 KINDS = ["Hotel", "Suites", "Inn", "Residences", "Hotel & Spa", "Apartments", "Rooms", "House"]
+# Independent hotels in these languages mostly get local names; a third keep an English one.
+LOCAL_NAMES = {   # (patterns, words)
+    "es": (["Hotel {w}", "Hostal {w}", "{w} Suites", "Hotel Boutique {w}"],
+           ["Alameda", "El Mirador", "Los Olivos", "Casa Alba", "La Fuente", "Las Arenas", "El Patio", "Santa Clara",
+            "Del Prado", "La Torre", "Miramar", "Puerta Nueva", "El Jardín", "San Telmo", "Las Golondrinas", "Villa Rosa"]),
+    "ca": (["Hotel {w}", "Hostal {w}", "{w} Suites", "Hotel Boutique {w}"],
+           ["Casa Verda", "El Mirador", "La Font", "Els Pins", "Mar Blau", "Sant Jordi", "La Riera", "Les Oliveres",
+            "Can Roca", "La Pedrera Vella", "Bon Port", "El Pati", "La Muralla", "Sol i Mar", "Montseny", "La Plaça"]),
+    "fr": (["Hôtel {w}", "{w} Hôtel", "Hôtel {w}", "Résidence {w}"],
+           ["des Arts", "du Parc", "Le Marronnier", "de la Poste", "Les Tilleuls", "du Théâtre", "Le Lion d'Or",
+            "des Voyageurs", "La Belle Époque", "du Commerce", "Le Cèdre", "de l'Horloge", "Saint-Laurent", "Les Remparts"]),
+    "it": (["Hotel {w}", "Albergo {w}", "{w} Suites", "Locanda {w}"],
+           ["Villa Flora", "La Pergola", "Il Glicine", "Dei Mercanti", "Bel Sito", "Le Fontane", "Del Corso",
+            "La Corte", "San Marco", "Belvedere", "Il Chiostro", "Ai Cipressi", "La Meridiana", "Palazzo Neri"]),
+    "pt": (["Hotel {w}", "Pensão {w}", "{w} Suites", "Casa {w}"],
+           ["Do Largo", "Das Flores", "Miradouro", "Da Ribeira", "Bela Vista", "Do Infante", "São Bento",
+            "Dos Navegadores", "Jardim", "Da Sé", "Azulejo", "Do Cais", "Alfama Velha", "Oliveira"]),
+    "de": (["Hotel {w}", "{w} Hotel", "Gasthof {w}"],
+           ["Lindenhof", "Zum Hirschen", "Am Stadtpark", "Goldener Löwe", "Sonnenhof", "Marktplatz", "Rosengarten",
+            "Kaiserhof", "Am Dom", "Zur Post", "Bergblick", "Uhrturm", "Alte Mühle", "Brunnenhof"]),
+    "nl": (["Hotel {w}", "{w} Hotel", "{w} Suites"],
+           ["De Gouden Leeuw", "Het Pakhuis", "De Molen", "Grachtzicht", "De Linde", "Het Wapen", "Prinsenhof",
+            "De Zwaan", "Het Arsenaal", "Lindengracht", "De Klok", "Het Veerhuis"]),
+}
+# Real postcode ranges for the cities with known places, the README's Porto and other popular cities; "L" is a letter.
+POSTCODES = {
+    "2643743": lambda r: f"{r.choice(['W1', 'WC1', 'WC2', 'EC1', 'EC2', 'SE1', 'SW1', 'E1', 'N1', 'NW1'])} {r.randint(1, 9)}LL",
+    "2650225": lambda r: f"EH{r.randint(1, 12)} {r.randint(1, 9)}LL",
+    "2988507": lambda r: f"750{r.randint(1, 20):02d}",
+    "3128760": lambda r: f"080{r.randint(1, 42):02d}",
+    "2759794": lambda r: f"10{r.randint(11, 99)} LL",
+    "2950159": lambda r: f"{r.randint(10115, 14199)}",
+    "3169070": lambda r: f"001{r.randint(18, 99)}",
+    "2267057": lambda r: f"1{r.randint(0, 999):03d}-{r.randint(1, 999):03d}",
+    "2735943": lambda r: f"4{r.randint(0, 369):03d}-{r.randint(1, 999):03d}",
+    "5128581": lambda r: f"100{r.randint(1, 99):02d}",
+    "1850147": lambda r: f"1{r.randint(0, 99):02d}-{r.randint(0, 9999):04d}",
+    "1880252": lambda r: f"{r.randint(1, 82):02d}{r.randint(0, 9999):04d}",
+    "292223": lambda r: None,
+    "3067696": lambda r: f"1{r.randint(10, 99)} {r.randint(0, 99):02d}",
+    "3054643": lambda r: f"1{r.randint(11, 239):03d}",
+    "2618425": lambda r: f"{r.randint(1050, 2450)}",
+    "264371": lambda r: f"1{r.randint(4, 18):02d} {r.randint(31, 99)}",
+    "745044": lambda r: f"34{r.randint(0, 999):03d}",
+    "3094802": lambda r: f"3{r.randint(0, 1)}-{r.randint(1, 999):03d}",
+    "2761369": lambda r: f"1{r.randint(1, 23):02d}0",
+    "3117735": lambda r: f"280{r.randint(1, 55):02d}",
+    "3173435": lambda r: f"201{r.randint(21, 62)}",
+    "2867714": lambda r: f"8{r.randint(0, 1)}{r.randint(331, 999)}",
+    "2800866": lambda r: f"1{r.randint(0, 2)}{r.randint(0, 9)}0",
+    "2673730": lambda r: f"1{r.randint(11, 29)} {r.randint(20, 79)}",
+}
+NO_POSTCODES = {"AE", "QA", "HK", "IE"}   # IE has Eircodes, too irregular to fake
 CHAINS = [   # fictional chains: (chain, brand, stars)
     ("Larkspur Hotels", "Larkspur", 4), ("Larkspur Hotels", "Larkspur Express", 3),
     ("Caravel Hotels & Resorts", "Caravel", 5), ("Caravel Hotels & Resorts", "Caravel Grand", 5),
@@ -206,6 +259,10 @@ STREETS = {
     "fr": ["{n} rue {s}", "{n} avenue {s}", "{n} boulevard {s}"], "es": ["Calle {s}, {n}", "Avenida {s}, {n}"],
     "it": ["Via {s}, {n}", "Piazza {s}, {n}"], "pt": ["Rua {s}, {n}", "Avenida {s}, {n}"],
     "de": ["{s}straße {n}", "{s}weg {n}"], "nl": ["{s}straat {n}", "{s}gracht {n}"],
+    "ca": ["Carrer {s}, {n}", "Avinguda {s}, {n}", "Passeig {s}, {n}"],
+    "cs": ["{s} {n}"], "pl": ["ul. {s} {n}"], "hu": ["{s} utca {n}"], "da": ["{s}gade {n}", "{s}vej {n}"],
+    "sv": ["{s}gatan {n}", "{s}vägen {n}"], "no": ["{s} gate {n}"], "el": ["Odos {s} {n}"],
+    "tr": ["{s} Caddesi No: {n}", "{s} Sokak No: {n}"], "ja": ["{s} {m}-{k}"],
 }
 STREET_WORDS = {
     "en": ["Albion", "Mill", "Station", "Church", "Victoria", "Market", "Bridge", "Park", "Castle", "King", "Queen", "Harbour"],
@@ -215,10 +272,21 @@ STREET_WORDS = {
     "pt": ["Augusta", "do Carmo", "da Liberdade", "das Flores", "do Comércio", "Nova"],
     "de": ["Linden", "Garten", "Bahnhof", "Schiller", "Goethe", "Markt", "Kirch"],
     "nl": ["Heren", "Keizers", "Molen", "Kerk", "Linden", "Prinsen"],
+    "cs": ["Masarykova", "Nádražní", "Husova", "Palackého", "Komenského", "Školní", "Na Příkopě"],
+    "pl": ["Długa", "Ogrodowa", "Kościuszki", "Mickiewicza", "Słoneczna", "Kwiatowa", "Szkolna"],
+    "hu": ["Kossuth Lajos", "Petőfi", "Rákóczi", "Ady Endre", "Arany János", "Dózsa György"],
+    "da": ["Nørre", "Kirke", "Strand", "Skole", "Møller", "Østre"],
+    "sv": ["Kungs", "Drottning", "Stor", "Kyrko", "Skol", "Hamn"],
+    "no": ["Kongens", "Kirke", "Storgata", "Prinsens", "Skole"],
+    "el": ["Ermou", "Athinas", "Eleftheriou Venizelou", "Pireos", "Agiou Nikolaou", "Dimokratias"],
+    "tr": ["Atatürk", "Cumhuriyet", "İstiklal", "Gazi", "Lale", "Çınar"],
+    "ja": ["Chuo", "Honcho", "Sakaecho", "Ekimae", "Midoricho", "Nishiki", "Hikarigaoka"],
+    "ca": ["Major", "del Mar", "de la Pau", "de la Llibertat", "de Sant Joan", "de la Riera", "del Sol", "de Mallorca"],
 }
 LANG = {"GB": "en", "IE": "en", "US": "en", "CA": "en", "AU": "en", "NZ": "en", "FR": "fr", "BE": "fr", "LU": "fr",
         "ES": "es", "MX": "es", "AR": "es", "CO": "es", "CL": "es", "PE": "es", "IT": "it", "PT": "pt", "BR": "pt",
-        "DE": "de", "AT": "de", "CH": "de", "NL": "nl"}
+        "DE": "de", "AT": "de", "CH": "de", "NL": "nl", "CZ": "cs", "PL": "pl", "HU": "hu", "DK": "da", "SE": "sv",
+        "NO": "no", "GR": "el", "TR": "tr", "JP": "ja"}
 MAX_SLEEPS = 4   # the Family Room
 ROOM_TYPES = [   # (name, beds, sleeps, price factor, min stars, max stars)
     ("Single Room", [("single", 1)], 1, 0.80, 2, 3),
@@ -231,14 +299,35 @@ ROOM_TYPES = [   # (name, beds, sleeps, price factor, min stars, max stars)
 ]
 
 
-def _address(city, rng):
-    lang = LANG.get(city["country_code"], "en")
-    pattern = rng.choice(STREETS[lang])
-    line = pattern.format(n=rng.randint(1, 180), s=rng.choice(STREET_WORDS[lang]))
+def _lang(city):
+    la, lo = float(city["latitude"]), float(city["longitude"])
+    if city["country_code"] == "ES" and 40.5 <= la <= 42.9 and 0.15 <= lo <= 3.35:
+        return "ca"   # Catalonia
+    return LANG.get(city["country_code"], "en")
+
+
+def _postcode(city, rng):
+    if city["id"] in POSTCODES:
+        code = POSTCODES[city["id"]](rng)
+        return code and "".join(rng.choice("ABDEFHJLNPQRSTUWXY") if ch == "L" else ch for ch in code)
+    if city["country_code"] in NO_POSTCODES:
+        return None
     fmt = (COUNTRIES.get(city["country_code"], {}).get("postal_code_format") or "").split("|")[0]
-    postal = "".join(str(rng.randint(0, 9)) if ch == "#" else rng.choice("ABDEFHJLNPRSTUWXY") if ch == "@" else ch
-                     for ch in fmt)
-    return {"line_one": line, "city_name": city["name"], "postal_code": postal or None,
+    # shortcut: elsewhere the codes are invented, but the first two characters are fixed per city so
+    # a city's hotels share an area; use real postal data if this ever matters.
+    head = _rng("postcode", city["id"])
+    out = []
+    for i, ch in enumerate(fmt):
+        r = head if i < 2 else rng
+        out.append(str(r.randint(0, 9)) if ch == "#" else r.choice("ABDEFHJLNPRSTUWXY") if ch == "@" else ch)
+    return "".join(out) or None
+
+
+def _address(city, rng):
+    lang = _lang(city)
+    pattern = rng.choice(STREETS[lang])
+    line = pattern.format(n=rng.randint(1, 180), m=rng.randint(1, 9), k=rng.randint(1, 30), s=rng.choice(STREET_WORDS[lang]))
+    return {"line_one": line, "city_name": city["name"], "postal_code": _postcode(city, rng),
             "country_code": city["country_code"]}
 
 
@@ -264,6 +353,9 @@ def city_hotels(city_id):
     anchors += [(la, lo, 2, 1.2) for _, la, lo in VENUES.get(city_id, (0, []))[1]]
     pool = NAMES + (WARM_NAMES if abs(city["latitude"]) < 35 else [])
     names = rng.sample(pool, k=len(pool))
+    local = LOCAL_NAMES.get(_lang(city))
+    local_names = rng.sample(local[1], k=len(local[1])) if local else []
+    used_local = 0
     big = city["population"] >= 200000
     base = _base_price(city)
     hotels = []
@@ -274,12 +366,20 @@ def city_hotels(city_id):
             chain = rng.choice([c for c in CHAINS if big or c[2] <= 4]) if rng.random() < (0.3 if big else 0.12) else None
             if chain:
                 stars = chain[2]
-                name = f"{chain[1]} {city['name']}" + (f" {rng.choice(['Centre', 'Riverside', 'Old Town', 'Station', 'North', 'South'])}"
-                                                       if any(h['name'].startswith(f"{chain[1]} {city['name']}") for h in hotels) else "")
+                name = f"{chain[1]} {city['name']}"
+                taken = {h["name"] for h in hotels}
+                if name in taken:
+                    free = [x for x in ["Centre", "Riverside", "Old Town", "Station", "North", "South", "East", "West"]
+                            if f"{name} {x}" not in taken]
+                    name = f"{name} {rng.choice(free)}" if free else f"{name} {i + 1}"
             else:
                 stars = rng.choices([2, 3, 4, 5], [0.15, 0.42, 0.32, 0.11] if big else [0.25, 0.5, 0.22, 0.03])[0]
-                name = names[i % len(names)]
-                name = name if name.startswith("The ") and rng.random() < 0.5 else f"{name} {rng.choice(KINDS)}"
+                if used_local < len(local_names) and rng.random() < 0.67:
+                    name = rng.choice(local[0]).format(w=local_names[used_local])
+                    used_local += 1
+                else:
+                    name = names[i % len(names)]
+                    name = name if name.startswith("The ") and rng.random() < 0.5 else f"{name} {rng.choice(KINDS)}"
             from_centre = km(lat, lon, city["latitude"], city["longitude"])
             central = 1.25 if from_centre < 1.5 else (1.0 if from_centre < 5 else 0.82)
             price = base * STAR_PRICE[stars] * central * rng.uniform(0.82, 1.22)

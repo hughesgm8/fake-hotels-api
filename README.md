@@ -178,22 +178,22 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
 {
   "data": [
     {
-      "id": "htl_2735943_015",
-      "name": "The Lamplighter",
+      "id": "htl_2735943_012",
+      "name": "Do Infante Suites",
       "rating": 3,
-      "review_score": 8.2,
-      "review_count": 695,
+      "review_score": 7.9,
+      "review_count": 221,
       "chain": null,
       "brand": null,
       "location": {
         "address": {
-          "line_one": "Avenida do Carmo, 40",
+          "line_one": "Avenida das Flores, 128",
           "city_name": "Porto",
-          "postal_code": "4421-676",
+          "postal_code": "4120-694",
           "country_code": "PT"
         },
-        "latitude": 41.14732,
-        "longitude": -8.61264
+        "latitude": 41.14704,
+        "longitude": -8.61051
       },
       "distance_from_centre_km": 0.2,
       "amenities": [
@@ -231,47 +231,43 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
         }
       ],
       "check_in_information": {
-        "check_in_after_time": "14:00",
-        "check_out_before_time": "11:00"
+        "check_in_after_time": "15:00",
+        "check_out_before_time": "10:00"
       },
       "distance_km": 0.2,
       "cheapest_rate": {
         "room_name": "Standard Double Room",
         "board_type": "room_only",
-        "rate_id": "rat_b72d80cebacde569",
-        "total_amount": "570.00",
+        "rate_id": "rat_d613e16ffeb37667",
+        "total_amount": "530.00",
         "total_currency": "GBP",
         "due_at_accommodation_amount": "24.00",
         "free_cancellation_until": null
       }
     },
     {
-      "id": "htl_2735943_009",
-      "name": "Signal House Hotel",
-      "rating": 4,
-      "review_score": 8.3,
-      "review_count": 484,
+      "id": "htl_2735943_015",
+      "name": "Hotel São Bento",
+      "rating": 3,
+      "review_score": 7.9,
+      "review_count": 477,
       "chain": null,
       "brand": null,
       "location": {
         "address": {
-          "line_one": "Rua das Flores, 103",
+          "line_one": "Rua Nova, 154",
           "city_name": "Porto",
-          "postal_code": "9235-111",
+          "postal_code": "4011-786",
           "country_code": "PT"
         },
-        "latitude": 41.14731,
-        "longitude": -8.61186
+        "latitude": 41.14762,
+        "longitude": -8.61243
       },
       "distance_from_centre_km": 0.2,
       "amenities": [
         {
           "type": "wifi",
           "description": "Free Wi-Fi"
-        },
-        {
-          "type": "24_hour_front_desk",
-          "description": "24-hour front desk"
         },
         {
           "type": "laundry",
@@ -290,48 +286,20 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
           "description": "Gym"
         },
         {
-          "type": "room_service",
-          "description": "Room service"
-        },
-        {
-          "type": "business_centre",
-          "description": "Business centre"
-        },
-        {
-          "type": "accessibility_mobility",
-          "description": "Accessible rooms"
-        },
-        {
-          "type": "concierge",
-          "description": "Concierge"
-        },
-        {
-          "type": "pool",
-          "description": "Pool"
-        },
-        {
-          "type": "spa",
-          "description": "Spa"
-        },
-        {
-          "type": "lounge",
-          "description": "Lounge"
-        },
-        {
           "type": "pets_allowed",
           "description": "Pets allowed"
         }
       ],
       "check_in_information": {
-        "check_in_after_time": "14:00",
-        "check_out_before_time": "11:00"
+        "check_in_after_time": "16:00",
+        "check_out_before_time": "12:00"
       },
       "distance_km": 0.2,
       "cheapest_rate": {
         "room_name": "Twin Room",
         "board_type": "room_only",
-        "rate_id": "rat_fd3fb03b26cce64e",
-        "total_amount": "786.00",
+        "rate_id": "rat_d53e78aa2a959d57",
+        "total_amount": "546.00",
         "total_currency": "GBP",
         "due_at_accommodation_amount": "24.00",
         "free_cancellation_until": null
@@ -387,31 +355,27 @@ curl "http://127.0.0.1:8102/v1/hotels/htl_2735943_015"
 {
   "data": {
     "id": "htl_2735943_015",
-    "name": "The Lamplighter",
+    "name": "Hotel São Bento",
     "rating": 3,
-    "review_score": 8.2,
-    "review_count": 695,
+    "review_score": 7.9,
+    "review_count": 477,
     "chain": null,
     "brand": null,
     "location": {
       "address": {
-        "line_one": "Avenida do Carmo, 40",
+        "line_one": "Rua Nova, 154",
         "city_name": "Porto",
-        "postal_code": "4421-676",
+        "postal_code": "4011-786",
         "country_code": "PT"
       },
-      "latitude": 41.14732,
-      "longitude": -8.61264
+      "latitude": 41.14762,
+      "longitude": -8.61243
     },
     "distance_from_centre_km": 0.2,
     "amenities": [
       {
         "type": "wifi",
         "description": "Free Wi-Fi"
-      },
-      {
-        "type": "24_hour_front_desk",
-        "description": "24-hour front desk"
       },
       {
         "type": "laundry",
@@ -430,17 +394,13 @@ curl "http://127.0.0.1:8102/v1/hotels/htl_2735943_015"
         "description": "Gym"
       },
       {
-        "type": "accessibility_mobility",
-        "description": "Accessible rooms"
-      },
-      {
         "type": "pets_allowed",
         "description": "Pets allowed"
       }
     ],
     "check_in_information": {
-      "check_in_after_time": "14:00",
-      "check_out_before_time": "11:00"
+      "check_in_after_time": "16:00",
+      "check_out_before_time": "12:00"
     },
     "city": {
       "id": "2735943",
@@ -458,6 +418,16 @@ curl "http://127.0.0.1:8102/v1/hotels/htl_2735943_015"
           {
             "type": "double",
             "count": 1
+          }
+        ],
+        "max_occupancy": 2
+      },
+      {
+        "name": "Twin Room",
+        "beds": [
+          {
+            "type": "single",
+            "count": 2
           }
         ],
         "max_occupancy": 2
@@ -524,7 +494,7 @@ curl "http://127.0.0.1:8102/v1/hotels/htl_2735943_015/rates?check_in_date=2027-0
 {
   "data": {
     "hotel_id": "htl_2735943_015",
-    "name": "The Lamplighter",
+    "name": "Hotel São Bento",
     "check_in_date": "2027-05-14",
     "check_out_date": "2027-05-17",
     "nights": 3,
@@ -548,91 +518,91 @@ curl "http://127.0.0.1:8102/v1/hotels/htl_2735943_015/rates?check_in_date=2027-0
             "id": "rat_b72d80cebacde569",
             "board_type": "room_only",
             "payment_type": "pay_now",
-            "total_amount": "570.00",
-            "base_amount": "537.74",
-            "tax_amount": "32.26",
+            "total_amount": "554.00",
+            "base_amount": "522.64",
+            "tax_amount": "31.36",
             "due_at_accommodation_amount": "24.00",
             "total_currency": "GBP",
             "nightly_prices": [
               {
                 "date": "2027-05-14",
-                "amount": "194.00"
+                "amount": "188.00"
               },
               {
                 "date": "2027-05-15",
-                "amount": "202.00"
+                "amount": "196.00"
               },
               {
                 "date": "2027-05-16",
-                "amount": "174.00"
+                "amount": "170.00"
               }
             ],
             "cancellation_timeline": [],
-            "quantity_available": 6
+            "quantity_available": 3
           },
           {
             "id": "rat_8dd3eabd1e5ac319",
             "board_type": "room_only",
             "payment_type": "guarantee",
-            "total_amount": "638.40",
-            "base_amount": "602.26",
-            "tax_amount": "36.14",
+            "total_amount": "620.48",
+            "base_amount": "585.36",
+            "tax_amount": "35.12",
             "due_at_accommodation_amount": "24.00",
             "total_currency": "GBP",
             "nightly_prices": [
               {
                 "date": "2027-05-14",
-                "amount": "217.28"
+                "amount": "210.56"
               },
               {
                 "date": "2027-05-15",
-                "amount": "226.24"
+                "amount": "219.52"
               },
               {
                 "date": "2027-05-16",
-                "amount": "194.88"
+                "amount": "190.40"
               }
             ],
             "cancellation_timeline": [
               {
-                "refund_amount": "638.40",
+                "refund_amount": "620.48",
                 "currency": "GBP",
-                "before": "2027-05-11T13:00:00Z"
+                "before": "2027-05-12T15:00:00Z"
               }
             ],
-            "quantity_available": 6
+            "quantity_available": 3
           },
           {
             "id": "rat_82ffab066bfe6a1e",
             "board_type": "breakfast",
             "payment_type": "guarantee",
-            "total_amount": "830.40",
-            "base_amount": "783.40",
-            "tax_amount": "47.00",
+            "total_amount": "812.48",
+            "base_amount": "766.49",
+            "tax_amount": "45.99",
             "due_at_accommodation_amount": "24.00",
             "total_currency": "GBP",
             "nightly_prices": [
               {
                 "date": "2027-05-14",
-                "amount": "281.28"
+                "amount": "274.56"
               },
               {
                 "date": "2027-05-15",
-                "amount": "290.24"
+                "amount": "283.52"
               },
               {
                 "date": "2027-05-16",
-                "amount": "258.88"
+                "amount": "254.40"
               }
             ],
             "cancellation_timeline": [
               {
-                "refund_amount": "830.40",
+                "refund_amount": "812.48",
                 "currency": "GBP",
-                "before": "2027-05-11T13:00:00Z"
+                "before": "2027-05-12T15:00:00Z"
               }
             ],
-            "quantity_available": 6
+            "quantity_available": 3
           }
         ]
       }
@@ -646,4 +616,4 @@ curl "http://127.0.0.1:8102/v1/hotels/htl_2735943_015/rates?check_in_date=2027-0
 - Cities and countries from [GeoNames](https://www.geonames.org/) (`cities15000`, `countryInfo`), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Nearby airports are from [OurAirports](https://ourairports.com/data/) (public domain), through the Fake Flights API's airport list.
 - `tools/build_data.py` rebuilds `data/cities.csv` and `data/countries.csv` from those files. The server never needs them.
 - Venue and landmark coordinates for the twelve cities were set by hand.
-- Hotels, chains, names, addresses, postcodes, ratings, reviews, rooms, prices and availability are invented. Country price levels, VAT and city tax rates are rough estimates. Any resemblance to a real hotel is coincidental.
+- Hotels, chains, names, addresses, ratings, reviews, rooms, prices and availability are invented. Independent hotels in Spanish, Catalan, French, Italian, Portuguese, German and Dutch-speaking places mostly have local names, and street names follow the local language in more countries; elsewhere names are English. Postcodes fall in the real range for about 25 popular cities (London, Paris, Barcelona, Porto, Prague and others); elsewhere they follow the country's format but are made up. Country price levels, VAT and city tax rates are rough estimates. Any resemblance to a real hotel is coincidental.
