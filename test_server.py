@@ -86,6 +86,24 @@ class HotelsApiTest(unittest.TestCase):
         self.assertEqual(self.search("&rooms=10")[0], 400)
         self.assertEqual(self.get("/v1/hotels/htl_3128760_999")[0], 404)
 
+    def test_trial_fixes(self):
+        # A group too big for the rooms asked for gets a 400 that says how many rooms to ask for.
+        status, body = self.search("&adults=5")
+        self.assertEqual(status, 400)
+        self.assertEqual(body["errors"][0]["source"]["parameter"], "rooms")
+        self.assertIn("at least 2 rooms", body["errors"][0]["detail"])
+        # The search's cheapest rate carries the city tax, matching /rates.
+        status, body = self.search("&rooms=2&adults=5&limit=1")
+        self.assertEqual(status, 200)
+        self.assertIn("unavailable_because_rooms_too_small", body["meta"])
+        cheap = body["data"][0]["cheapest_rate"]
+        _, rates = self.get(f"/v1/hotels/{body['data'][0]['id']}/rates?check_in_date={self.ci}&check_out_date={self.co}&rooms=2&adults=5")
+        match = [r for room in rates["data"]["room_types"] for r in room["rates"] if r["id"] == cheap["rate_id"]]
+        self.assertEqual(match[0]["due_at_accommodation_amount"], cheap["due_at_accommodation_amount"])
+        # City airports have a size.
+        _, body = self.get("/v1/cities?q=rome&country_code=IT&limit=1")
+        self.assertEqual({a["size"] for a in body["data"][0]["airports"]} - {"large", "medium"}, set())
+
 
 if __name__ == "__main__":
     unittest.main()

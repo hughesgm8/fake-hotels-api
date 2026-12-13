@@ -40,7 +40,7 @@ def main(cities_path, countries_path, airports_path):
         near = sorted((d, a) for d, a in near if d <= 150)
         best = sorted(near, key=lambda x: (x[0] > 60, x[1][3] != "large", x[0]))[:3]
         rows.append([r[0], r[1], r[2], r[8], f"{la:.4f}", f"{lo:.4f}", r[14], r[17],
-                     " ".join(f"{a[0]}:{round(d)}" for d, a in best)])
+                     " ".join(f"{a[0]}:{round(d)}:{a[3]}" for d, a in best)])
     with open(out_dir / "cities.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["id", "name", "ascii_name", "country_code", "latitude", "longitude", "population",

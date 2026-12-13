@@ -48,7 +48,7 @@ Self-check: `python3 test_server.py`.
 - `GET /` and `GET /v1/docs` return a plain-text summary of the endpoints.
 - A list comes as `{"data": [...], "meta": {...}}` and a single item as `{"data": {...}}`.
 - Money is pounds sterling (`GBP`), given as decimal strings such as `"123.45"`, as real hotel APIs do. Parse them before doing arithmetic.
-- Dates are `YYYY-MM-DD`. A stay is the nights from `check_in_date` up to, but not including, `check_out_date`: 1 to 30 nights, checking in from today to 330 days ahead.
+- Dates are `YYYY-MM-DD`. A stay is the nights from `check_in_date` up to, but not including, `check_out_date`: 1 to 30 nights, checking in from today to 330 days ahead (the error for a later date names the last allowed date).
 - Cancellation deadlines (`before`) are in UTC, for example `"2027-05-11T15:00:00Z"`.
 - Distances are in kilometres. `rating` is the star rating, 1 to 5. `review_score` runs from 6.0 to 9.7.
 - CORS is open (`Access-Control-Allow-Origin: *`), so a web page can call the API directly.
@@ -87,8 +87,9 @@ then names containing it, with larger cities first within each group.
 | `limit` | no | 1 to 100. Default 10. |
 
 Each city has an `id`, centre, `time_zone`, `population`, up to three `airports`
-within 150 km (IATA codes as in the Fake Flights API, nearest large airport
-first), its known `places` (empty for most cities) and `hotel_count`.
+within 150 km (IATA codes as in the Fake Flights API, each with `distance_km`
+and `size`; those within 60 km come first, large before medium, then nearest
+first, so check all of them: Rome lists Ciampino before Fiumicino), its known `places` (empty for most cities) and `hotel_count`.
 
 ```bash
 curl "http://127.0.0.1:8102/v1/cities?q=porto&limit=1"
@@ -109,15 +110,18 @@ curl "http://127.0.0.1:8102/v1/cities?q=porto&limit=1"
       "airports": [
         {
           "iata_code": "OPO",
-          "distance_km": 13
+          "distance_km": 13,
+          "size": "large"
         },
         {
           "iata_code": "VRL",
-          "distance_km": 76
+          "distance_km": 76,
+          "size": "medium"
         },
         {
           "iata_code": "VSE",
-          "distance_km": 77
+          "distance_km": 77,
+          "size": "medium"
         }
       ],
       "places": [],
@@ -142,7 +146,7 @@ its cheapest rate.
 |---|---|---|
 | `city` or `city_id` | yes | A city name (the largest city of that name; add `country_code` to choose another) or an `id` from `/v1/cities`. |
 | `check_in_date`, `check_out_date` | yes | The stay. |
-| `rooms` | no | Rooms needed every night, 1 to 9. Default 1. |
+| `rooms` | no | Rooms needed every night, 1 to 9. Default 1. All rooms are one room type, and rooms sleep at most 4, so ask for at least guests / 4 rooms (rounded up), or the search returns 400. Guests / 2 rooms fits most hotels. |
 | `adults` | no | 1 to 18, at least one per room. Default 2 per room. |
 | `children` | no | 0 to 17. Children count towards room occupancy. Default 0. |
 | `near` | no | A known place in the city, by name (`Camp Nou`, `fira gran via`), or `latitude,longitude` for any other place. Distances are measured from it, or from the city centre without it. `meta.near.matched` is `false` if the name was not recognised. |
@@ -153,12 +157,15 @@ its cheapest rate.
 | `limit` | no | 1 to 100. Default 30. |
 
 `meta.unavailable_for_these_dates` counts the city's hotels left out because
-they cannot take the group for the whole stay. `GET /v1/hotels/{id}/rates`
+they cannot take the group for the whole stay, and
+`meta.unavailable_because_rooms_too_small` counts those of them where no room
+type sleeps the group in that many rooms (ask for more rooms to see them). `GET /v1/hotels/{id}/rates`
 shows why.
 
 Each result has the hotel's details, `distance_km` and `cheapest_rate`: room
 name, board type, `rate_id`, `total_amount` for the whole stay and all rooms,
-and `free_cancellation_until` (`null` if non-refundable).
+`due_at_accommodation_amount` (local city tax, paid at the hotel on top of
+`total_amount`), and `free_cancellation_until` (`null` if non-refundable).
 
 Example: two rooms for four adults in Porto, Friday to Monday (the full response
 has 15 hotels):
@@ -234,6 +241,7 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
         "rate_id": "rat_b72d80cebacde569",
         "total_amount": "570.00",
         "total_currency": "GBP",
+        "due_at_accommodation_amount": "24.00",
         "free_cancellation_until": null
       }
     },
@@ -325,6 +333,7 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
         "rate_id": "rat_fd3fb03b26cce64e",
         "total_amount": "786.00",
         "total_currency": "GBP",
+        "due_at_accommodation_amount": "24.00",
         "free_cancellation_until": null
       }
     }
@@ -333,6 +342,7 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
     "count": 2,
     "total": 15,
     "unavailable_for_these_dates": 1,
+    "unavailable_because_rooms_too_small": 0,
     "currency": "GBP",
     "city": {
       "id": "2735943",

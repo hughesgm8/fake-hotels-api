@@ -125,8 +125,8 @@ def city_json(c, brief=False):
     if brief:
         return out
     out["population"] = c["population"]
-    out["airports"] = [{"iata_code": a.split(":")[0], "distance_km": int(a.split(":")[1])}
-                       for a in c["airports"].split()]
+    out["airports"] = [{"iata_code": code, "distance_km": int(d), "size": size}
+                       for code, d, size in (a.split(":") for a in c["airports"].split())]
     out["places"] = [{"name": n, "latitude": la, "longitude": lo} for n, la, lo in VENUES.get(c["id"], (0, []))[1]]
     out["hotel_count"] = len(city_hotels(c["id"]))
     return out
@@ -219,6 +219,7 @@ STREET_WORDS = {
 LANG = {"GB": "en", "IE": "en", "US": "en", "CA": "en", "AU": "en", "NZ": "en", "FR": "fr", "BE": "fr", "LU": "fr",
         "ES": "es", "MX": "es", "AR": "es", "CO": "es", "CL": "es", "PE": "es", "IT": "it", "PT": "pt", "BR": "pt",
         "DE": "de", "AT": "de", "CH": "de", "NL": "nl"}
+MAX_SLEEPS = 4   # the Family Room
 ROOM_TYPES = [   # (name, beds, sleeps, price factor, min stars, max stars)
     ("Single Room", [("single", 1)], 1, 0.80, 2, 3),
     ("Standard Double Room", [("double", 1)], 2, 1.00, 2, 4),
@@ -417,6 +418,7 @@ def _cheapest(room_list, free_cancellation_only):
     r, rate = best
     return {"room_name": r["name"], "board_type": rate["board_type"], "rate_id": rate["id"],
             "total_amount": rate["total_amount"], "total_currency": CURRENCY,
+            "due_at_accommodation_amount": rate["due_at_accommodation_amount"],
             "free_cancellation_until": rate["cancellation_timeline"][0]["before"] if rate["cancellation_timeline"] else None}
 
 
@@ -431,7 +433,9 @@ Errors come as {{"errors": [{{"status", "code", "title", "detail", "source": {{"
 
 GET /v1/cities?q=TEXT&country_code=PT&limit=10
     Cities of 15,000 people or more, worldwide, best match then largest first. Each has an id, centre,
-    time zone, nearby airports (IATA codes, as in the Fake Flights API) and, for some, known places.
+    time zone, nearby airports and, for some, known places. Airports are IATA codes, as in the Fake
+    Flights API, with distance_km and size: up to 3 large or medium airports within 150 km, those within
+    60 km first, large before medium, then nearest first.
 GET /v1/cities/{{id}}
 GET /v1/hotels/search?city=Porto&check_in_date=YYYY-MM-DD&check_out_date=YYYY-MM-DD&rooms=2&adults=4
         &children=0&near=TEXT&radius_km=10&min_rating=3&free_cancellation_only=false&sort=distance&limit=30
@@ -439,7 +443,13 @@ GET /v1/hotels/search?city=Porto&check_in_date=YYYY-MM-DD&check_out_date=YYYY-MM
     city_id from /v1/cities. near is a known place name from the city's "places", or "lat,lon";
     distances are from it, otherwise from the city centre. rooms 1 to {MAX_ROOMS}; adults 1 to {MAX_GUESTS}
     (default 2 per room); stays 1 to {MAX_NIGHTS} nights; check_in_date from today up to {MAX_DAYS_AHEAD} days ahead.
+    All rooms of a booking are one room type, and the group is shared across them. Rooms sleep 1 to
+    {MAX_SLEEPS}, so ask for at least guests / {MAX_SLEEPS} rooms (rounded up), or 400; for most groups,
+    guests / 2 rooms fits more hotels.
     Only hotels that can take the group on every night are returned, each with its cheapest rate.
+    meta counts the rest: unavailable_for_these_dates (all of them) and
+    unavailable_because_rooms_too_small (no room type sleeps the group in that many rooms).
+    cheapest_rate.total_amount excludes local city tax, given as due_at_accommodation_amount (paid at the hotel).
     sort: distance (default), price, rating or review_score.
 GET /v1/hotels/{{id}}
     One hotel: address, rating, amenities, room types.
@@ -538,8 +548,10 @@ def _stay_params(qs):
         raise ApiError(400, "INVALID_DATE", "'check_out_date' must be after 'check_in_date'.", "check_out_date")
     if nights > MAX_NIGHTS:
         raise ApiError(400, "INVALID_DATE", f"A stay can be at most {MAX_NIGHTS} nights, got {nights}.", "check_out_date")
-    if check_in > date.today() + timedelta(days=MAX_DAYS_AHEAD):
-        raise ApiError(400, "DATE_TOO_FAR", f"'check_in_date' is more than {MAX_DAYS_AHEAD} days ahead.", "check_in_date")
+    last = date.today() + timedelta(days=MAX_DAYS_AHEAD)
+    if check_in > last:
+        raise ApiError(400, "DATE_TOO_FAR", f"'check_in_date' is more than {MAX_DAYS_AHEAD} days ahead; "
+                       f"the last allowed date is {last.isoformat()}.", "check_in_date")
     rooms = _int_param(qs, "rooms", 1, 1, MAX_ROOMS)
     adults = _int_param(qs, "adults", min(2 * rooms, MAX_GUESTS), 1, MAX_GUESTS)
     children = _int_param(qs, "children", 0, 0, MAX_GUESTS)
@@ -547,6 +559,11 @@ def _stay_params(qs):
         raise ApiError(400, "INVALID_PARAMETER", f"At most {MAX_GUESTS} guests per search.", "adults")
     if rooms > adults:
         raise ApiError(400, "INVALID_PARAMETER", "Each room needs at least one adult: 'rooms' must not exceed 'adults'.", "rooms")
+    if adults + children > rooms * MAX_SLEEPS:
+        need = -(-(adults + children) // MAX_SLEEPS)
+        raise ApiError(400, "INVALID_PARAMETER", f"{adults + children} guests do not fit in {rooms} room"
+                       f"{'s' if rooms > 1 else ''}: the largest rooms sleep {MAX_SLEEPS}, so ask for at least {need} rooms.",
+                       "rooms")
     return check_in, check_out, nights, rooms, adults, children
 
 
@@ -598,14 +615,16 @@ def route(path, qs):
         sort = _choice_param(qs, "sort", ["distance", "price", "rating", "review_score"], "distance")
         limit = _int_param(qs, "limit", 30, 1, 100)
         guests = adults + children
-        results, unavailable = [], 0
+        results, unavailable, too_small = [], 0, 0
         for h in city_hotels(city["id"]):
             dist = km(h["location"]["latitude"], h["location"]["longitude"], near["latitude"], near["longitude"])
             if dist > radius or h["rating"] < min_rating:
                 continue
-            cheapest = _cheapest(rates(city, h, check_in, nights, rooms, guests), free_cancel)
+            room_list = rates(city, h, check_in, nights, rooms, guests)
+            cheapest = _cheapest(room_list, free_cancel)
             if not cheapest:
                 unavailable += 1
+                too_small += all(r["max_occupancy"] * rooms < guests for r in room_list)
                 continue
             results.append({**_public(h), "distance_km": round(dist, 1), "cheapest_rate": cheapest})
         key = {"distance": lambda r: (r["distance_km"], float(r["cheapest_rate"]["total_amount"])),
@@ -615,6 +634,7 @@ def route(path, qs):
         results.sort(key=key)
         return 200, {"data": results[:limit], "meta": {
             "count": min(len(results), limit), "total": len(results), "unavailable_for_these_dates": unavailable,
+            "unavailable_because_rooms_too_small": too_small,
             "currency": CURRENCY, "city": city_json(city, brief=True), "near": near,
             "search": {"check_in_date": check_in.isoformat(), "check_out_date": check_out.isoformat(), "nights": nights,
                        "rooms": rooms, "adults": adults, "children": children, "radius_km": radius,
