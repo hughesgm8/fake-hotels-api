@@ -150,7 +150,7 @@ def city_json(c, brief=False):
         return out
     out["population"] = c["population"]
     out["airports"] = [{"iata_code": code, "distance_km": int(d), "size": size}
-                       for code, d, size in (a.split(":") for a in c["airports"].split())]
+                       for code, d, size in (a.split(":") for a in c["airports"].split()) if code not in NO_FLIGHTS]
     out["places"] = [{"name": n, "latitude": la, "longitude": lo} for n, la, lo in _places(c["id"])]
     out["hotel_count"] = len(city_hotels(c["id"]))
     return out
@@ -265,6 +265,16 @@ POSTCODES = {
     "2867714": lambda r: f"8{r.randint(0, 1)}{r.randint(331, 999)}",
     "2800866": lambda r: f"1{r.randint(0, 2)}{r.randint(0, 9)}0",
     "2673730": lambda r: f"1{r.randint(11, 29)} {r.randint(20, 79)}",
+    "2268339": lambda r: f"800{r.choice([0, 5])}-{r.randint(1, 999):03d}",   # the beach cities with known places
+    "2512989": lambda r: f"070{r.randint(1, 15):02d}",
+    "2514256": lambda r: f"290{r.randint(1, 18):02d}",
+    "2509954": lambda r: f"460{r.randint(1, 26):02d}",
+    "2510911": lambda r: f"410{r.randint(1, 20):02d}",
+    "3172394": lambda r: f"801{r.randint(21, 47)}",
+    "2990440": lambda r: f"06{r.choice(['000', '100', '200', '300'])}",
+    "261745": lambda r: f"71{r.randint(2, 4)} {r.randint(1, 99):02d}",
+    "3201047": lambda r: "20000",
+    "3190261": lambda r: "21000",
 }
 # Tokyo's 23 wards: (ward centre, first and last three-digit prefix); a hotel takes its nearest ward's.
 POSTCODE_AREAS = {"1850147": [
@@ -276,6 +286,7 @@ POSTCODE_AREAS = {"1850147": [
     (35.664, 139.698, 150, 151), (35.641, 139.698, 152, 153), (35.646, 139.653, 154, 158),   # Shibuya, Meguro, Setagaya
     (35.694, 139.703, 160, 162), (35.708, 139.664, 164, 165), (35.699, 139.636, 166, 168),   # Shinjuku, Nakano, Suginami
     (35.726, 139.716, 170, 171), (35.751, 139.709, 173, 175), (35.736, 139.652, 176, 179)]}  # Toshima, Itabashi, Nerima
+NO_FLIGHTS = {"PRM"}   # no scheduled flights, as in the Fake Flights API
 NO_POSTCODES = {"AE", "QA", "HK", "IE"}   # IE has Eircodes, too irregular to fake
 CHAINS = [   # fictional chains: (chain, brand, stars)
     ("Larkspur Hotels", "Larkspur", 4), ("Larkspur Hotels", "Larkspur Express", 3),
@@ -407,9 +418,11 @@ def city_hotels(city_id):
                 stars = chain[2]
                 name = f"{chain[1]} {city['name']}"
                 taken = {h["name"] for h in hotels}
-                if name in taken:
-                    free = [x for x in ["Centre", "Riverside", "Old Town", "Station", "North", "South", "East", "West"]
-                            if f"{name} {x}" not in taken]
+                if name in taken:   # a second branch is named for where it is
+                    near = km(lat, lon, city["latitude"], city["longitude"]) < 1.5
+                    side = ("North" if lat > city["latitude"] else "South") if abs(lat - city["latitude"]) > \
+                        abs(lon - city["longitude"]) * math.cos(math.radians(lat)) else ("East" if lon > city["longitude"] else "West")
+                    free = [x for x in (["Centre", "Old Town"] if near else [side, "Station"]) if f"{name} {x}" not in taken]
                     name = f"{name} {rng.choice(free)}" if free else f"{name} {i + 1}"
             else:
                 stars = rng.choices([2, 3, 4, 5], [0.15, 0.42, 0.32, 0.11] if big else [0.25, 0.5, 0.22, 0.03])[0]
@@ -734,7 +747,10 @@ def _stay_params(qs):
         raise ApiError(400, "INVALID_PARAMETER", f"{adults + children} guests do not fit in {rooms} room"
                        f"{'s' if rooms > 1 else ''}: the largest rooms sleep {MAX_SLEEPS}, so ask for at least {need} rooms.",
                        "rooms")
-    infants = _int_param(qs, "infants", 0, 0, rooms)
+    infants = _int_param(qs, "infants", 0, 0, MAX_GUESTS)
+    if infants > rooms:
+        raise ApiError(400, "INVALID_PARAMETER", f"At most one infant per room (one cot each): {infants} infants "
+                       f"need at least {infants} rooms, got {rooms}.", "infants")
     return check_in, check_out, nights, rooms, adults, children, infants
 
 

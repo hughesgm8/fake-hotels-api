@@ -182,6 +182,11 @@ shows why. When some of them could take the group across different room types
 (two of one type, one of another), `meta.available_with_mixed_room_types` lists
 their `hotel_ids`: book each type separately there.
 
+To put two parties in one hotel (grandparents in their own room), search for each
+party, keep the hotels in both results, and check each room type's
+`quantity_available` covers both parties if they want the same type. Two
+smaller rooms are often cheaper than one family room, so try both.
+
 Prices are per room, not per guest: guests in a room change only breakfast and
 city tax.
 
@@ -516,7 +521,7 @@ Each room type has `available` and, when `false`, an `unavailable_reason`. That
 is either the night with the fewest rooms of that type ("Sold out on
 2027-05-15.", "Only 1 room of this type free on 2027-05-15 (the fewest of the
 stay); 2 requested."), matching `quantity_available`, or a room too small for
-the group.
+the group (then `quantity_available` is still the rooms free, which may be 0).
 
 Each rate has:
 

@@ -138,6 +138,15 @@ class HotelsApiTest(unittest.TestCase):
                 if 0 < left < 9:
                     self.assertIn(f"Only {left} room", rt["unavailable_reason"])
 
+    def test_trial_4_fixes(self):
+        _, body = self.search("&limit=100", "city=Palma&country_code=ES")
+        self.assertTrue(all(h["location"]["address"]["postal_code"].startswith("070") for h in body["data"]))
+        status, body = self.search("&rooms=1&adults=2&infants=2")
+        self.assertEqual(status, 400)
+        self.assertIn("one infant per room", body["errors"][0]["detail"])
+        _, body = self.get("/v1/cities?q=Faro&country_code=PT&limit=1")
+        self.assertNotIn("PRM", [a["iata_code"] for a in body["data"][0]["airports"]])
+
 
 if __name__ == "__main__":
     unittest.main()
