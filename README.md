@@ -668,5 +668,6 @@ curl "http://127.0.0.1:8102/v1/hotels/htl_2735943_015/rates?check_in_date=2027-0
 
 - Cities and countries from [GeoNames](https://www.geonames.org/) (`cities15000`, `countryInfo`), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Nearby airports are from [OurAirports](https://ourairports.com/data/) (public domain), through the Fake Flights API's airport list.
 - `tools/build_data.py` rebuilds `data/cities.csv` and `data/countries.csv` from those files. The server never needs them.
+- This README is generated: edit `tools/README.tmpl.md`, then run `tools/fill_readme.py` and `tools/check_readme.py` with the server running (each script says how).
 - Venue and landmark coordinates for the twelve cities were set by hand.
 - Hotels, chains, names, addresses, ratings, reviews, rooms, prices and availability are invented. Independent hotels in Spanish, Catalan, French, Italian, Portuguese, German and Dutch-speaking places mostly have local names, and street names follow the local language in more countries; elsewhere names are English. Postcodes fall in the real range for about 25 popular cities (London, Paris, Barcelona, Porto, Prague and others); elsewhere they follow the country's format but are made up. Country price levels, VAT and city tax rates are rough estimates. Any resemblance to a real hotel is coincidental.
