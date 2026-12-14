@@ -118,6 +118,26 @@ class HotelsApiTest(unittest.TestCase):
         status, body = self.search("&infant=1")
         self.assertEqual((status, body["errors"][0]["code"]), (400, "UNKNOWN_PARAMETER"))
 
+    def test_trial_3_fixes(self):
+        status, body = self.search("&limit=1&limit=2")
+        self.assertEqual((status, body["errors"][0]["code"]), (400, "DUPLICATE_PARAMETER"))
+        # Each venue has six hotels near it; Tokyo's postcodes follow the ward (Big Sight is in Koto, 135).
+        _, body = self.search("&near=Tokyo+Big+Sight&radius_km=3&rooms=1&adults=1&limit=100", "city=Tokyo")
+        self.assertGreaterEqual(body["meta"]["total"] + body["meta"]["unavailable_for_these_dates"], 6)
+        for h in body["data"]:
+            self.assertTrue(h["location"]["address"]["postal_code"].startswith(("135", "105", "140")))
+        _, body = self.search("&board_type=breakfast")
+        self.assertTrue(body["data"])
+        self.assertEqual({h["cheapest_rate"]["board_type"] for h in body["data"]}, {"breakfast"})
+        self.assertIn("without_this_board_type", body["meta"])
+        # The reason names the night with the fewest rooms, which is quantity_available.
+        for h in server.city_hotels("3128760")[:15]:
+            _, body = self.get(f"/v1/hotels/{h['id']}/rates?check_in_date={self.ci}&check_out_date={self.co}&rooms=9&adults=9")
+            for rt in body["data"]["room_types"]:
+                left = rt["rates"][0]["quantity_available"]
+                if 0 < left < 9:
+                    self.assertIn(f"Only {left} room", rt["unavailable_reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

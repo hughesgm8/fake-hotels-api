@@ -251,7 +251,6 @@ POSTCODES = {
     "2267057": lambda r: f"1{r.randint(0, 999):03d}-{r.randint(1, 999):03d}",
     "2735943": lambda r: f"4{r.randint(0, 369):03d}-{r.randint(1, 999):03d}",
     "5128581": lambda r: f"100{r.randint(1, 99):02d}",
-    "1850147": lambda r: f"1{r.randint(0, 99):02d}-{r.randint(0, 9999):04d}",
     "1880252": lambda r: f"{r.randint(1, 82):02d}{r.randint(0, 9999):04d}",
     "292223": lambda r: None,
     "3067696": lambda r: f"1{r.randint(10, 99)} {r.randint(0, 99):02d}",
@@ -267,6 +266,16 @@ POSTCODES = {
     "2800866": lambda r: f"1{r.randint(0, 2)}{r.randint(0, 9)}0",
     "2673730": lambda r: f"1{r.randint(11, 29)} {r.randint(20, 79)}",
 }
+# Tokyo's 23 wards: (ward centre, first and last three-digit prefix); a hotel takes its nearest ward's.
+POSTCODE_AREAS = {"1850147": [
+    (35.694, 139.754, 100, 102), (35.671, 139.772, 103, 104), (35.658, 139.751, 105, 108),   # Chiyoda, Chuo, Minato
+    (35.713, 139.780, 110, 111), (35.708, 139.752, 112, 113), (35.753, 139.734, 114, 115),   # Taito, Bunkyo, Kita
+    (35.736, 139.783, 116, 116), (35.775, 139.805, 120, 123), (35.743, 139.847, 124, 125),   # Arakawa, Adachi, Katsushika
+    (35.711, 139.801, 130, 131), (35.707, 139.868, 132, 134), (35.673, 139.817, 135, 136),   # Sumida, Edogawa, Koto
+    (35.630, 139.790, 135, 135), (35.609, 139.730, 140, 142), (35.561, 139.716, 143, 146),   # Koto (Ariake), Shinagawa, Ota
+    (35.664, 139.698, 150, 151), (35.641, 139.698, 152, 153), (35.646, 139.653, 154, 158),   # Shibuya, Meguro, Setagaya
+    (35.694, 139.703, 160, 162), (35.708, 139.664, 164, 165), (35.699, 139.636, 166, 168),   # Shinjuku, Nakano, Suginami
+    (35.726, 139.716, 170, 171), (35.751, 139.709, 173, 175), (35.736, 139.652, 176, 179)]}  # Toshima, Itabashi, Nerima
 NO_POSTCODES = {"AE", "QA", "HK", "IE"}   # IE has Eircodes, too irregular to fake
 CHAINS = [   # fictional chains: (chain, brand, stars)
     ("Larkspur Hotels", "Larkspur", 4), ("Larkspur Hotels", "Larkspur Express", 3),
@@ -332,7 +341,10 @@ def _lang(city):
     return LANG.get(city["country_code"], "en")
 
 
-def _postcode(city, rng):
+def _postcode(city, rng, lat, lon):
+    if city["id"] in POSTCODE_AREAS:
+        *_, lo3, hi3 = min(POSTCODE_AREAS[city["id"]], key=lambda w: km(lat, lon, w[0], w[1]))
+        return f"{rng.randint(lo3, hi3)}-{rng.randint(0, 9999):04d}"
     if city["id"] in POSTCODES:
         code = POSTCODES[city["id"]](rng)
         return code and "".join(rng.choice("ABDEFHJLNPQRSTUWXY") if ch == "L" else ch for ch in code)
@@ -349,11 +361,11 @@ def _postcode(city, rng):
     return "".join(out) or None
 
 
-def _address(city, rng):
+def _address(city, rng, lat, lon):
     lang = _lang(city)
     pattern = rng.choice(STREETS[lang])
     line = pattern.format(n=rng.randint(1, 180), m=rng.randint(1, 9), k=rng.randint(1, 30), s=rng.choice(STREET_WORDS[lang]))
-    return {"line_one": line, "city_name": city["name"], "postal_code": _postcode(city, rng),
+    return {"line_one": line, "city_name": city["name"], "postal_code": _postcode(city, rng, lat, lon),
             "country_code": city["country_code"]}
 
 
@@ -368,7 +380,7 @@ def _base_price(city):
 
 @lru_cache(maxsize=2048)
 def city_hotels(city_id):
-    """The city's hotels: most around the centre, two near each known venue.
+    """The city's hotels: most around the centre, six near each venue and three near each beach or old town.
     Seeded by city, so the same hotels appear in every search."""
     city = CITIES[city_id]
     rng = _rng("hotels", city_id)
@@ -376,7 +388,8 @@ def city_hotels(city_id):
     count = min(60, int(4 + 9 * scale ** 1.5))
     spread = 0.8 + 1.6 * scale
     anchors = [(city["latitude"], city["longitude"], count, spread)]
-    anchors += [(la, lo, 2, 1.2) for _, la, lo in _places(city_id)]
+    # Venues come after the centre so adding them never changes the centre hotels' ids.
+    anchors += [(la, lo, 6 if city_id in VENUES else 3, 1.5) for _, la, lo in _places(city_id)]
     pool = NAMES + (WARM_NAMES if abs(city["latitude"]) < 35 else [])
     names = rng.sample(pool, k=len(pool))
     local = LOCAL_NAMES.get(_lang(city))
@@ -421,7 +434,7 @@ def city_hotels(city_id):
                 "review_count": int(rng.lognormvariate(5.5 + stars * 0.3, 0.8)),
                 "chain": {"name": chain[0]} if chain else None,
                 "brand": {"name": chain[1]} if chain else None,
-                "location": {"address": _address(city, rng), "latitude": round(lat, 5), "longitude": round(lon, 5)},
+                "location": {"address": _address(city, rng, lat, lon), "latitude": round(lat, 5), "longitude": round(lon, 5)},
                 "distance_from_centre_km": round(from_centre, 1),
                 "amenities": amen,
                 "check_in_information": {"check_in_after_time": rng.choice(["14:00", "15:00", "15:00", "16:00"]),
@@ -486,7 +499,8 @@ def rates(city, h, check_in, nights, rooms, guests, adults):
         name, beds, sleeps = room[0], room[1], room[2]
         per_night = [_nightly(city, h, room, d) for d in days]
         free = min(f for _, f in per_night)
-        short = next(((d, f) for d, (_, f) in zip(days, per_night) if f < rooms), None)
+        fewest = min(zip(days, (f for _, f in per_night)), key=lambda x: x[1])   # first such night on a tie
+        short = fewest if fewest[1] < rooms else None
         fits = sleeps * rooms >= guests
         options = [("room_only", False, 1.0)]
         if h["_flexible"]:
@@ -523,19 +537,29 @@ def rates(city, h, check_in, nights, rooms, guests, adults):
             "unavailable_reason": None if short is None and fits else (
                 f"Sleeps {sleeps}; {rooms} room{'s' if rooms > 1 else ''} cannot take {guests} guests." if not fits
                 else f"Sold out on {short[0].isoformat()}." if short[1] == 0
-                else f"Only {short[1]} room{'s' if short[1] != 1 else ''} of this type free on {short[0].isoformat()}; {rooms} requested."),
+                else f"Only {short[1]} room{'s' if short[1] != 1 else ''} of this type free on {short[0].isoformat()} "
+                     f"(the fewest of the stay); {rooms} requested."),
             "rates": room_rates,
         })
     return out
 
 
-def _cheapest(room_list, free_cancellation_only):
+def _mixable(room_list, rooms, guests):
+    """Whether rooms of different types, each sleeping an even share of the group, add up to enough."""
+    share = -(-guests // rooms)
+    return sum(min(rt["quantity_available"] for rt in r["rates"]) for r in room_list
+               if r["max_occupancy"] >= share) >= rooms
+
+
+def _cheapest(room_list, free_cancellation_only, board="any"):
     best = None
     for r in room_list:
         if not r["available"]:
             continue
         for rate in r["rates"]:
             if free_cancellation_only and not rate["cancellation_timeline"]:
+                continue
+            if board != "any" and rate["board_type"] != board:
                 continue
             if best is None or float(rate["total_amount"]) < float(best[1]["total_amount"]):
                 best = (r, rate)
@@ -556,7 +580,7 @@ Prices in {CURRENCY}, as decimal strings ("123.45"). Dates are YYYY-MM-DD. Dista
 A stay is the nights from check_in_date up to, but not including, check_out_date.
 Lists come as {{"data": [...], "meta": {{...}}}}; one item as {{"data": {{...}}}}.
 Errors come as {{"errors": [{{"status", "code", "title", "detail", "source": {{"parameter"}}}}]}}.
-Unknown query parameters are a 400 error.
+Unknown or repeated query parameters are a 400 error.
 
 GET /v1/cities?q=TEXT&country_code=PT&limit=10
     Cities of 15,000 people or more, worldwide, best match then largest first. Other spellings match too
@@ -566,7 +590,8 @@ GET /v1/cities?q=TEXT&country_code=PT&limit=10
     60 km first, large before medium, then nearest first.
 GET /v1/cities/{{id}}
 GET /v1/hotels/search?city=Porto&check_in_date=YYYY-MM-DD&check_out_date=YYYY-MM-DD&rooms=2&adults=4
-        &children=0&near=TEXT&radius_km=10&min_rating=3&free_cancellation_only=false&sort=distance&limit=30
+        &children=0&near=TEXT&radius_km=10&min_rating=3&free_cancellation_only=false&board_type=any
+        &sort=distance&limit=30
     city is a name (the largest city of that name is used; add country_code=XX to choose) or use
     city_id from /v1/cities. near is a known place name from the city's "places", or "lat,lon";
     distances are from it, otherwise from the city centre. rooms 1 to {MAX_ROOMS}; adults 1 to {MAX_GUESTS}
@@ -574,18 +599,22 @@ GET /v1/hotels/search?city=Porto&check_in_date=YYYY-MM-DD&check_out_date=YYYY-MM
     not counted towards occupancy; stays 1 to {MAX_NIGHTS} nights; check_in_date from today up to
     {MAX_DAYS_AHEAD} days ahead (check-out may fall later). Without country_code, meta warns when other
     cities share the name (Valencia alone means Venezuela).
-    All rooms of a booking are one room type, and the group is shared across them. Rooms sleep 1 to
+    All rooms of a booking are one room type, and the group is shared across them. To mix types (two
+    twins and a double), book each type separately; meta.available_with_mixed_room_types lists hotels
+    where only that works. Prices are per room: the number of guests in a room changes only breakfast
+    and city tax. Rooms sleep 1 to
     {MAX_SLEEPS}, so ask for at least guests / {MAX_SLEEPS} rooms (rounded up), or 400; for most groups,
     guests / 2 rooms fits more hotels.
     Only hotels that can take the group on every night are returned, each with its cheapest rate.
     meta counts the rest: unavailable_for_these_dates (all of them) and
     unavailable_because_rooms_too_small (no room type sleeps the group in that many rooms).
     cheapest_rate.total_amount excludes local city tax, given as due_at_accommodation_amount (paid at the hotel).
+    board_type: any (default), room_only or breakfast; cheapest_rate is then the cheapest of that board.
     sort: distance (default), price, rating or review_score.
 GET /v1/hotels/{{id}}
     One hotel: address, rating, amenities, room types.
 GET /v1/hotels/{{id}}/rates?check_in_date=...&check_out_date=...&rooms=2&adults=4
-    Every room type and rate for the stay: board type, nightly prices, cancellation timeline, rooms left,
+    Every room type and rate for the stay: board type, nightly prices, cancellation timeline, rooms left (the fewest on any night),
     and, for rooms that cannot take the group, why (for example the night that is sold out).
 
 The same query always returns the same results.
@@ -736,6 +765,9 @@ def _known(qs, *names):
     if unknown:
         hint = f"Parameters here: {', '.join(names)}." if names else "This endpoint takes no parameters."
         raise ApiError(400, "UNKNOWN_PARAMETER", f"Unknown parameter '{unknown[0]}'. {hint}", unknown[0])
+    twice = sorted(k for k, v in qs.items() if len(v) > 1)
+    if twice:
+        raise ApiError(400, "DUPLICATE_PARAMETER", f"'{twice[0]}' is given more than once; give it once.", twice[0])
 
 
 STAY = ("check_in_date", "check_out_date", "rooms", "adults", "children", "infants")
@@ -761,7 +793,7 @@ def route(path, qs):
         return 200, {"data": city_json(CITIES[m.group(1)])}
     if path == "/v1/hotels/search":
         _known(qs, "city", "city_id", "country_code", *STAY, "near", "radius_km", "min_rating",
-               "free_cancellation_only", "sort", "limit")
+               "free_cancellation_only", "board_type", "sort", "limit")
         city = _city_param(qs)
         others = _same_name(city, qs)
         check_in, check_out, nights, rooms, adults, children, infants = _stay_params(qs)
@@ -769,19 +801,25 @@ def route(path, qs):
         radius = _float_param(qs, "radius_km", 50, 0.1, 100)
         min_rating = _int_param(qs, "min_rating", 1, 1, 5)
         free_cancel = _bool_param(qs, "free_cancellation_only")
+        board = _choice_param(qs, "board_type", ["any", "room_only", "breakfast"], "any")
         sort = _choice_param(qs, "sort", ["distance", "price", "rating", "review_score"], "distance")
         limit = _int_param(qs, "limit", 30, 1, 100)
         guests = adults + children
-        results, unavailable, too_small = [], 0, 0
+        results, unavailable, too_small, no_board, mixed = [], 0, 0, 0, []
         for h in city_hotels(city["id"]):
             dist = km(h["location"]["latitude"], h["location"]["longitude"], near["latitude"], near["longitude"])
             if dist > radius or h["rating"] < min_rating:
                 continue
             room_list = rates(city, h, check_in, nights, rooms, guests, adults)
-            cheapest = _cheapest(room_list, free_cancel)
+            cheapest = _cheapest(room_list, free_cancel, board)
             if not cheapest:
+                if board != "any" and not any(rt["board_type"] == board for r in room_list for rt in r["rates"]):
+                    no_board += 1
+                    continue
                 unavailable += 1
                 too_small += all(r["max_occupancy"] * rooms < guests for r in room_list)
+                if _mixable(room_list, rooms, guests):
+                    mixed.append(h["id"])
                 continue
             results.append({**_public(h), "distance_km": round(dist, 1), "cheapest_rate": cheapest})
         key = {"distance": lambda r: (r["distance_km"], float(r["cheapest_rate"]["total_amount"])),
@@ -792,13 +830,20 @@ def route(path, qs):
         return 200, {"data": results[:limit], "meta": {
             "count": min(len(results), limit), "total": len(results), "unavailable_for_these_dates": unavailable,
             "unavailable_because_rooms_too_small": too_small,
+            **({"without_this_board_type": no_board} if board != "any" else {}),
+            **({"available_with_mixed_room_types": {
+                "hotel_ids": mixed[:20], "count": len(mixed),
+                "note": "No single room type of these hotels has enough rooms for the whole stay, but their "
+                        "room types together do. Book each type as its own search or /rates call with fewer "
+                        "rooms (for example rooms=2 and rooms=1 instead of rooms=3)."}} if mixed else {}),
             "currency": CURRENCY, "city": city_json(city, brief=True), "near": near,
             **({"other_cities_with_this_name": others,
                 "note": f"'{_one(qs, 'city')}' also names other cities; add country_code (for example "
                         f"country_code={others[0]['country_code']}) or use city_id to choose."} if others else {}),
             "search": {"check_in_date": check_in.isoformat(), "check_out_date": check_out.isoformat(), "nights": nights,
                        "rooms": rooms, "adults": adults, "children": children, "infants": infants, "radius_km": radius,
-                       "min_rating": min_rating, "free_cancellation_only": free_cancel, "sort": sort}}}
+                       "min_rating": min_rating, "free_cancellation_only": free_cancel, "board_type": board,
+                       "sort": sort}}}
     m = re.fullmatch(r"/v1/hotels/([^/]+)(/rates)?", path)
     if m:
         city, h = hotel_by_id(m.group(1))

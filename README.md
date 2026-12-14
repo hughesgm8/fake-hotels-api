@@ -54,7 +54,7 @@ Self-check: `python3 test_server.py`.
 - Cancellation deadlines (`before`) are in UTC, for example `"2027-05-11T15:00:00Z"`.
 - Distances are in kilometres. `rating` is the star rating, 1 to 5. `review_score` runs from 6.0 to 9.7.
 - CORS is open (`Access-Control-Allow-Origin: *`), so a web page can call the API directly.
-- Unknown query parameters are an error (400), so a misspelt one is never silently ignored.
+- Unknown or repeated query parameters are an error (400), so a misspelt one is never silently ignored.
 - Errors come as a list, with HTTP status 400 (bad input) or 404 (unknown city, hotel or path):
 
 ```bash
@@ -141,7 +141,7 @@ curl "http://127.0.0.1:8102/v1/cities?q=porto&limit=1"
           "longitude": -8.69
         }
       ],
-      "hotel_count": 20
+      "hotel_count": 22
     }
   ],
   "meta": {
@@ -162,7 +162,7 @@ its cheapest rate.
 |---|---|---|
 | `city` or `city_id` | yes | A city name (the largest city of that name; add `country_code` to choose another) or an `id` from `/v1/cities`. If other cities of 50,000 or more share the name and no `country_code` was given, `meta.other_cities_with_this_name` lists them and `meta.note` says so: `city=Valencia` alone means Valencia in Venezuela. |
 | `check_in_date`, `check_out_date` | yes | The stay. |
-| `rooms` | no | Rooms needed every night, 1 to 9. Default 1. All rooms are one room type, and rooms sleep at most 4, so ask for at least guests / 4 rooms (rounded up), or the search returns 400. Guests / 2 rooms fits most hotels. |
+| `rooms` | no | Rooms needed every night, 1 to 9. Default 1. All rooms are one room type, and rooms sleep at most 4, so ask for at least guests / 4 rooms (rounded up), or the search returns 400. Guests / 2 rooms fits most hotels. To mix room types (two twins and a double), book each type as its own search or rates call. |
 | `adults` | no | 1 to 18, at least one per room. Default 2 per room. |
 | `children` | no | 0 to 17. Children count towards room occupancy but pay no city tax. Default 0. |
 | `infants` | no | Babies under 2 who sleep in a cot: free, at most one per room, not counted towards occupancy. Default 0. |
@@ -170,6 +170,7 @@ its cheapest rate.
 | `radius_km` | no | Only hotels within this distance of `near` or the centre. 0.1 to 100. Default 50. |
 | `min_rating` | no | Minimum stars, 1 to 5. |
 | `free_cancellation_only` | no | `true` to use only rates that can be cancelled for a full refund. Default `false`. |
+| `board_type` | no | `any` (default), `room_only` or `breakfast`: use only rates with that board, so `cheapest_rate` is the cheapest breakfast rate. `meta.without_this_board_type` counts hotels that never offer it. |
 | `sort` | no | `distance` (default), `price`, `rating` or `review_score`. |
 | `limit` | no | 1 to 100. Default 30. |
 
@@ -177,7 +178,12 @@ its cheapest rate.
 they cannot take the group for the whole stay, and
 `meta.unavailable_because_rooms_too_small` counts those of them where no room
 type sleeps the group in that many rooms (ask for more rooms to see them). `GET /v1/hotels/{id}/rates`
-shows why.
+shows why. When some of them could take the group across different room types
+(two of one type, one of another), `meta.available_with_mixed_room_types` lists
+their `hotel_ids`: book each type separately there.
+
+Prices are per room, not per guest: guests in a room change only breakfast and
+city tax.
 
 Each result has the hotel's details, `distance_km` and `cheapest_rate`: room
 name, board type, `rate_id`, `total_amount` for the whole stay and all rooms,
@@ -185,7 +191,7 @@ name, board type, `rate_id`, `total_amount` for the whole stay and all rooms,
 `total_amount`), and `free_cancellation_until` (`null` if non-refundable).
 
 Example: two rooms for four adults in Porto, Friday to Monday (the full response
-has 19 hotels):
+has 21 hotels):
 
 ```bash
 curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14&check_out_date=2027-05-17&rooms=2&adults=4&limit=2"
@@ -325,7 +331,7 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
   ],
   "meta": {
     "count": 2,
-    "total": 19,
+    "total": 21,
     "unavailable_for_these_dates": 1,
     "unavailable_because_rooms_too_small": 0,
     "currency": "GBP",
@@ -376,6 +382,7 @@ curl "http://127.0.0.1:8102/v1/hotels/search?city=Porto&check_in_date=2027-05-14
       "radius_km": 50,
       "min_rating": 1,
       "free_cancellation_only": false,
+      "board_type": "any",
       "sort": "distance"
     }
   }
@@ -506,9 +513,10 @@ Every room type of one hotel for a stay, with all its rates. It takes the same
 `check_in_date`, `check_out_date`, `rooms`, `adults`, `children` and `infants` as search.
 
 Each room type has `available` and, when `false`, an `unavailable_reason`. That
-is either the first night without enough rooms of that type ("Sold out on
-2027-05-15.", "Only 1 room of this type free on 2027-05-15; 2 requested.") or a
-room too small for the group.
+is either the night with the fewest rooms of that type ("Sold out on
+2027-05-15.", "Only 1 room of this type free on 2027-05-15 (the fewest of the
+stay); 2 requested."), matching `quantity_available`, or a room too small for
+the group.
 
 Each rate has:
 
